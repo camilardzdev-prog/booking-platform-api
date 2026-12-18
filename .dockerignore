@@ -1,0 +1,8 @@
+node_modules
+dist
+.pgdata*
+.env
+.git
+coverage
+tests
+docs
