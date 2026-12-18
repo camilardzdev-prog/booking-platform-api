@@ -1,0 +1,6 @@
+# Vulnerability exceptions. Every entry needs a reason and an expiry date; expired entries stop being ignored,
+# so the finding fails the pipeline again and must be re-reviewed. Policy: booking-devsecops/docs/vulnerability-policy.md
+vulnerabilities: []
+#  - id: CVE-0000-00000
+#    statement: "Not reachable: the vulnerable function is only used by the CLI, which is not in the runtime image."
+#    expired_at: 2027-03-31
