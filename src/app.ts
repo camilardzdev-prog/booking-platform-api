@@ -14,6 +14,7 @@ import { bookingRoutes } from './modules/bookings/routes.js';
 import { catalogRoutes } from './modules/catalog/routes.js';
 import { organizationRoutes } from './modules/organizations/routes.js';
 import { authPlugin } from './plugins/auth.js';
+import { metricsPlugin } from './plugins/metrics.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
 
 export interface BuildOptions {
@@ -63,6 +64,7 @@ export async function buildApp({ config, pool }: BuildOptions): Promise<FastifyI
   await app.register(swaggerUi, { routePrefix: '/docs' });
 
   await app.register(authPlugin, { secret: config.JWT_SECRET, expiresIn: config.JWT_EXPIRES_IN });
+  await app.register(metricsPlugin, { pool, token: config.METRICS_TOKEN });
 
   app.get('/health/live', { schema: { tags: ['health'], summary: 'Liveness probe' } }, async () => ({ status: 'ok' }));
   app.get('/health/ready', { schema: { tags: ['health'], summary: 'Readiness probe (checks the database)' } }, async (_req, reply) => {

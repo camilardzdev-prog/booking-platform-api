@@ -44,8 +44,15 @@ export const bookingRoutes: FastifyPluginAsyncZod<{ pool: Pool }> = async (app, 
   }, async (req, reply) => {
     const key = req.headers['idempotency-key'];
     if (!key) throw new AppError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required');
-    const result = await createBooking(pool, req.user.sub, req.params.orgId, key, req.body);
+    let result;
+    try {
+      result = await createBooking(pool, req.user.sub, req.params.orgId, key, req.body);
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'SLOT_UNAVAILABLE') app.metrics.bookingConflicts.inc();
+      throw err;
+    }
     if (result.replayed) reply.header('Idempotent-Replayed', 'true');
+    else app.metrics.bookingsCreated.inc();
     return reply.status(result.status as 201).send(result.body);
   });
 
