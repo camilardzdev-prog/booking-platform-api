@@ -30,6 +30,8 @@ This API closes both at the database layer and proves it with tests that run aga
 - Uniform error format, Zod validation, rate limiting, security headers, structured JSON logs with request ids
 - OpenAPI 3.1 document and Swagger UI at `/docs`
 - Health probes: `/health/live`, `/health/ready`
+- Prometheus metrics at `/metrics` (route-pattern labels, booking counters, DB pool; token-protected) and optional OpenTelemetry tracing
+- Security pipeline: CodeQL, Trivy, `npm audit`; signed release to GHCR with SBOM and provenance (see [booking-devsecops](../booking-devsecops))
 
 ## Architecture
 
@@ -157,7 +159,7 @@ What the integration tests prove (all against real PostgreSQL):
 - Role checks read from the DB, so a demotion takes effect immediately
 - Uniform error shape, validation errors, timing-safe login failure messages
 
-**Latest local run (2026-12-18, Windows 11, Node 24.19, PostgreSQL 18.7 embedded):** 6 files, 38 tests, all passing.
+**Latest local run (2026-12-18, Windows 11, Node 24.19, PostgreSQL 18.7 embedded):** 7 files, 40 tests, all passing.
 As a sanity check, the overlap constraint was temporarily removed: 3 booking tests failed as expected, then it was restored.
 CI has not run yet because the repository has not been pushed.
 
@@ -186,7 +188,7 @@ CI has not run yet because the repository has not been pushed.
 - k6 load test with documented p95 and error rate
 - Booking reschedule endpoint (cancel + create in one transaction)
 - Per-organization cancellation policy (e.g. not within 24 h)
-- OpenTelemetry tracing and Prometheus metrics (planned in the companion `booking-devsecops` repository)
+- Canary releases driven by per-version error ratio (see the deploy drill in `booking-devsecops`)
 
 ## Interview questions this project can answer
 
