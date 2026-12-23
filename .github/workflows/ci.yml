@@ -45,3 +45,22 @@ jobs:
       - run: npm run build
       - name: OpenAPI spec is up to date
         run: npm run openapi && git diff --exit-code openapi.json
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start the Compose stack
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
+          docker compose up --build --detach
+      - name: Check the API, database and email
+        run: |
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/health/ready
+          curl -fsS -H 'content-type: application/json' -d '{"email":"ci@example.test"}' http://127.0.0.1:3000/v1/auth/register
+          curl -fsS http://127.0.0.1:8025/api/v1/messages | grep -q ci@example.test
+      - if: failure()
+        run: docker compose logs

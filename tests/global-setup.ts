@@ -24,7 +24,7 @@ export default async function setup(project: TestProject) {
       port,
       user: 'postgres',
       password: 'postgres',
-      persistent: false,
+      persistent: true,
       initdbFlags: ['--encoding=UTF8', '--locale=C'],
       onLog: () => undefined,
       onError: () => undefined,
@@ -35,7 +35,8 @@ export default async function setup(project: TestProject) {
     url = `postgres://postgres:postgres@127.0.0.1:${port}/booking_test`;
     stop = async () => {
       await pg.stop();
-      rmSync(dir, { recursive: true, force: true });
+      // Windows can hold the files for a moment after PostgreSQL stops.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     };
   }
 
