@@ -148,11 +148,33 @@ Run `npm test -- tests/integration/timezone.test.ts` with TEST_DATABASE_URL unse
 - `JWT_EXPIRES_IN` needs a number and a unit, such as `15m` or `1h`.
 - `SMTP_URL` is required in production. Set `MAIL_FROM` to a sender your provider accepts.
 
-## Problems fixed
+## Problems and solutions
+
+### Main challenges
+
+**Two clients could book the same time.** Checking availability and then saving leaves a gap in which another request can
+take the slot. PostgreSQL now makes the decision: an exclusion constraint accepts one booking and the API answers 409 to
+the other. See the [decision record](docs/adr/0002-database-enforced-concurrency.md).
+
+**Clock changes produced confusing schedules.** When daylight saving starts or ends, a local hour disappears or happens
+twice. Availability advances in real elapsed time and every slot has its own UTC start, so none is lost or duplicated.
+
+**A lost response could create a second booking.** A client that retries cannot know whether the first attempt worked. The
+`Idempotency-Key` header links both attempts, and the retry receives the original booking.
+
+**A dropped database connection stopped the API.** Closing an idle connection raised an error that nothing handled, and
+Node.js ended the process. The pool now handles it and opens a new connection.
+
+**Tests passed but the command failed on Windows.** The system still held the temporary database files for a moment after
+PostgreSQL stopped, so deleting them failed. The cleanup now retries.
+
+**Automatic dependency updates failed.** `typescript-eslint` does not support TypeScript 7 yet. Dependabot now skips that
+version, and its updates complete again.
+
+### Fixed during the security and code review
 
 | Problem | Solution |
 |---------|----------|
-| The API stopped when PostgreSQL closed an idle connection | The pool handles the error and opens a new connection |
 | Registration revealed which emails had an account | The same answer for every email, with the details sent by email |
 | Anyone could register an address they did not own | The account needs a code sent to that address |
 | A forgotten password could not be recovered | Emailed reset code that also ends earlier sessions |
