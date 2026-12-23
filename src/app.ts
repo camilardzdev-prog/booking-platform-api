@@ -97,7 +97,11 @@ export async function buildApp({ config, pool, mailer }: BuildOptions): Promise<
   });
   await app.register(swaggerUi, { routePrefix: '/docs' });
 
-  await app.register(authPlugin, { secret: config.JWT_SECRET, expiresIn: config.JWT_EXPIRES_IN });
+  await app.register(authPlugin, {
+    pool,
+    secret: config.JWT_SECRET,
+    expiresIn: config.JWT_EXPIRES_IN,
+  });
   await app.register(metricsPlugin, {
     pool,
     token: config.METRICS_TOKEN,

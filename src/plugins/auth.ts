@@ -2,14 +2,14 @@ import fastifyJwt from '@fastify/jwt';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
 import type { PoolClient } from 'pg';
-import type { Queryable } from '../lib/db.js';
+import type { Pool, Queryable } from '../lib/db.js';
 import { forbidden, notFound, unauthorized } from '../lib/errors.js';
 import type { Role } from '../lib/schemas.js';
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
-    payload: { sub: string };
-    user: { sub: string };
+    payload: { sub: string; version: number };
+    user: { sub: string; version: number };
   }
 }
 
@@ -20,6 +20,7 @@ declare module 'fastify' {
 }
 
 export interface AuthOptions {
+  pool: Pool;
   secret: string;
   expiresIn: string;
 }
@@ -40,6 +41,12 @@ export const authPlugin = fp<AuthOptions>(async (app: FastifyInstance, opts) => 
     } catch {
       throw unauthorized('Missing or invalid bearer token');
     }
+    // A password reset increases the version, which ends earlier sessions.
+    const { rowCount } = await opts.pool.query(
+      'SELECT 1 FROM users WHERE id = $1 AND session_version = $2',
+      [req.user.sub, req.user.version ?? null],
+    );
+    if (!rowCount) throw unauthorized('Missing or invalid bearer token');
   });
 });
 

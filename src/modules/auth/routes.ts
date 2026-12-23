@@ -8,6 +8,7 @@ import { createToken, hashToken } from '../../lib/tokens.js';
 import { Email, RoleEnum, bearerSecurity, errorResponses, text } from '../../lib/schemas.js';
 
 const REGISTRATION_MINUTES = 30;
+const RESET_MINUTES = 30;
 const RESEND_SECONDS = 60;
 const ARGON2_OPTIONS = {
   algorithm: Algorithm.Argon2id,
@@ -15,6 +16,7 @@ const ARGON2_OPTIONS = {
   timeCost: 2,
   parallelism: 1,
 };
+const Password = z.string().min(10).max(128);
 const UserOut = z.object({ id: z.uuid(), email: z.string(), name: z.string() });
 const OrganizationOut = z.object({
   id: z.uuid(),
@@ -96,7 +98,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
         body: z.object({
           token: z.string().min(1).max(100),
           name: text(1, 100),
-          password: z.string().min(10).max(128),
+          password: Password,
         }),
         response: { 201: UserOut, ...errorResponses },
       },
@@ -140,8 +142,8 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
       },
     },
     async (req) => {
-      const { rows } = await pool.query<User & { passwordHash: string }>(
-        `SELECT id, email, name, password_hash AS "passwordHash"
+      const { rows } = await pool.query<User & { passwordHash: string; version: number }>(
+        `SELECT id, email, name, password_hash AS "passwordHash", session_version AS version
          FROM users WHERE lower(email) = $1`,
         [req.body.email],
       );
@@ -149,10 +151,85 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
       const valid = await verify(user?.passwordHash ?? dummyHash, req.body.password);
       if (!user || !valid) throw unauthorized('Invalid email or password');
       return {
-        accessToken: app.jwt.sign({ sub: user.id }),
+        accessToken: app.jwt.sign({ sub: user.id, version: user.version }),
         tokenType: 'Bearer' as const,
         user: { id: user.id, email: user.email, name: user.name },
       };
+    },
+  );
+
+  app.post(
+    '/password/forgot',
+    {
+      config: { rateLimit },
+      schema: {
+        tags: ['auth'],
+        summary: 'Request a password reset. The answer never reveals whether the email is in use.',
+        body: z.object({ email: Email }),
+        response: { 202: z.object({ message: z.string() }), ...errorResponses },
+      },
+    },
+    async (req, reply) => {
+      const { email } = req.body;
+      const token = createToken();
+      const requested = await pool.query(
+        `INSERT INTO password_resets (user_id, token_hash, expires_at)
+         SELECT id, $2, now() + make_interval(mins => $3) FROM users WHERE lower(email) = $1
+         ON CONFLICT (user_id) DO UPDATE
+         SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at, sent_at = now()
+         WHERE password_resets.sent_at < now() - make_interval(secs => $4)`,
+        [email, hashToken(token), RESET_MINUTES, RESEND_SECONDS],
+      );
+      if (requested.rowCount) {
+        // Not awaited: the response time would reveal that the account exists.
+        mailer
+          .send({
+            to: email,
+            subject: 'Reset your password',
+            text: `Use this code within ${RESET_MINUTES} minutes to choose a new password. Ignore this message if you did not ask for it.\n\nReset code: ${token}`,
+          })
+          .catch(async (err: unknown) => {
+            req.log.error({ err }, 'password reset email failed');
+            await pool.query('DELETE FROM password_resets WHERE token_hash = $1', [
+              hashToken(token),
+            ]);
+          })
+          .catch((err: unknown) => req.log.error({ err }, 'password reset cleanup failed'));
+      }
+      return reply
+        .status(202)
+        .send({ message: 'If the account exists, you will receive an email' });
+    },
+  );
+
+  app.post(
+    '/password/reset',
+    {
+      config: { rateLimit },
+      schema: {
+        tags: ['auth'],
+        summary: 'Set a new password with the emailed code and end every session',
+        body: z.object({ token: z.string().min(1).max(100), password: Password }),
+        response: { 204: z.null(), ...errorResponses },
+      },
+    },
+    async (req, reply) => {
+      const { token, password } = req.body;
+      await withTransaction(pool, async (db) => {
+        const confirmed = await db.query<{ userId: string }>(
+          `DELETE FROM password_resets WHERE token_hash = $1 AND expires_at > now()
+           RETURNING user_id AS "userId"`,
+          [hashToken(token)],
+        );
+        const userId = confirmed.rows[0]?.userId;
+        if (!userId) throw notFound('Password reset');
+        await db.query(
+          `UPDATE users SET password_hash = $2, session_version = session_version + 1
+           WHERE id = $1`,
+          [userId, await hash(password, ARGON2_OPTIONS)],
+        );
+      });
+      return reply.status(204).send(null);
     },
   );
 

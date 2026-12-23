@@ -8,5 +8,6 @@ export async function purgeExpired(pool: Pool): Promise<void> {
     [IDEMPOTENCY_RETENTION_HOURS],
   );
   await pool.query('DELETE FROM registrations WHERE expires_at < now()');
+  await pool.query('DELETE FROM password_resets WHERE expires_at < now()');
   await pool.query('DELETE FROM invitations WHERE expires_at < now()');
 }

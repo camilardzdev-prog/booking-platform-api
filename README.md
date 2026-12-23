@@ -29,7 +29,7 @@ npm run seed
 npm run dev
 ```
 
-Without `SMTP_URL`, registration and invitation emails are printed in the API console.
+Without `SMTP_URL`, registration, password reset and invitation emails are printed in the API console.
 
 Open [Swagger UI](http://127.0.0.1:3000/docs). Use the seed command only with a local demo database.
 
@@ -72,6 +72,7 @@ The business endpoints below use the prefix `/v1`. Full contract: [`openapi.json
 | Method | Path | Who |
 |--------|------|-----|
 | POST | `/auth/register`, `/auth/register/complete`, `/auth/login` | anyone (rate-limited) |
+| POST | `/auth/password/forgot`, `/auth/password/reset` | anyone (rate-limited) |
 | GET | `/auth/me` | authenticated |
 | POST | `/organizations` | authenticated (becomes admin) |
 | GET | `/organizations/{orgId}` | member |
@@ -102,6 +103,7 @@ Example error response
 - [Memberships](src/modules/organizations/routes.ts) serializes role changes and removals per organization.
 - [Registration](src/modules/auth/routes.ts) emails a single-use code valid for 30 minutes. The account is created only
   when that code comes back with a name and a password.
+- Password reset emails a single-use code valid for 30 minutes. Changing the password ends every open session.
 - [Invitations](src/modules/invitations/routes.ts) email a single-use code valid for seven days. It only works from an
   account with the invited address.
 - [Database schema](migrations/001_init.sql) defines the range constraints and foreign keys.
@@ -132,6 +134,7 @@ Run `npm test -- tests/integration/timezone.test.ts` with TEST_DATABASE_URL unse
 | The API stopped when PostgreSQL closed an idle connection | The pool handles the error and opens a new connection |
 | Registration revealed which emails had an account | The same answer for every email, with the details sent by email |
 | Anyone could register an address they did not own | The account needs a code sent to that address |
+| A forgotten password could not be recovered | Emailed reset code that also ends earlier sessions |
 | An admin could add people without consent and read their names | Emailed invitations that the person accepts |
 | Members could not be removed, nor catalog entries deactivated | New endpoints that keep existing bookings |
 | Staff could not find the client they were booking for | Staff can list clients, but not other staff |
@@ -142,7 +145,7 @@ Run `npm test -- tests/integration/timezone.test.ts` with TEST_DATABASE_URL unse
 | Idempotency keys kept client notes forever | They are deleted after 24 hours |
 | Releases were published without running the tests | The release waits for the full CI job |
 
-Each fix in the API has a regression test. Password reset and refresh tokens are not implemented yet.
+Each fix in the API has a regression test. Refresh tokens are not implemented yet.
 
 ## Verification
 

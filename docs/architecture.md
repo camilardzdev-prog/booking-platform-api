@@ -22,6 +22,7 @@ flowchart LR
 ```mermaid
 erDiagram
   users ||--o{ memberships : has
+  users ||--o| password_resets : requests
   organizations ||--o{ memberships : has
   organizations ||--o{ invitations : issues
   organizations ||--o{ professionals : employs
@@ -41,6 +42,7 @@ erDiagram
 | Booking, professional and service belong to the same organization | Composite foreign keys `(organization_id, professional_id)` and `(organization_id, service_id)` | `tenancy.test.ts` — raw SQL insert rejected with 23503 |
 | Users only see organizations they belong to | `requireRole()` on every org-scoped route; non-members get 404 | `tenancy.test.ts` |
 | Accounts belong to the owner of the email address | Hashed single-use registration code sent by email | `auth.test.ts` |
+| A password reset ends earlier sessions | `users.session_version` is compared with the token on every request | `password-reset.test.ts` |
 | Nobody joins an organization without consent | Hashed single-use invitation token, accepted by the invited email | `invitations.test.ts` |
 | A retried POST creates at most one booking | `idempotency_keys` row inserted in the same transaction as the booking | `bookings.test.ts` — sequential and concurrent retries |
 | Booking falls inside working hours in the org's timezone | SQL using `AT TIME ZONE organizations.timezone` (PostgreSQL tz database handles DST) | `timezone.test.ts` — US DST change 2030-03-10 |
