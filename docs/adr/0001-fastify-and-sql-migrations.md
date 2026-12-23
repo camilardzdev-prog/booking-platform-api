@@ -4,7 +4,7 @@
 
 ## Context
 The core business rule is "no overlapping bookings for the same professional", under concurrency. The options
-considered were NestJS + Prisma (the guide's first suggestion) and Fastify + SQL migrations (the guide's alternative).
+considered were NestJS + Prisma and Fastify + SQL migrations.
 
 ## Decision
 Fastify 5 + Zod (validation and OpenAPI) + `pg` with hand-written SQL migrations.

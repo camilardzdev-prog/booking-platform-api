@@ -3,7 +3,7 @@
 - Status: accepted (2026-12-18)
 
 ## Context
-The guide asks for integration tests against real PostgreSQL. The development machine has no Docker. Mocking the
+The booking rules need integration tests against real PostgreSQL, and Docker is not always available. Mocking the
 database or using SQLite would not exercise exclusion constraints, `tstzrange` or timezone conversion.
 
 ## Decision
