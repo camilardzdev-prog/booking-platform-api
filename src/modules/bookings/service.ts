@@ -1,10 +1,19 @@
-import type pg from 'pg';
-import { withTransaction, type Pool } from '../../lib/db.js';
-import { AppError, PgCodes, conflict, notFound, pgConstraint, pgErrorCode, unprocessable } from '../../lib/errors.js';
+import type { PoolClient } from 'pg';
+import { withTransaction, type Pool, type Queryable } from '../../lib/db.js';
+import {
+  PgCodes,
+  conflict,
+  forbidden,
+  notFound,
+  pgConstraint,
+  pgErrorCode,
+  unprocessable,
+} from '../../lib/errors.js';
 import { requestHash } from '../../lib/request-hash.js';
-import { STAFF_OR_ADMIN, requireRole, type Role } from '../../plugins/auth.js';
+import type { Role } from '../../lib/schemas.js';
+import { ANY_MEMBER, STAFF_OR_ADMIN, requireRole } from '../../plugins/auth.js';
 
-export interface BookingRow {
+export interface Booking {
   id: string;
   organizationId: string;
   professionalId: string;
@@ -16,199 +25,298 @@ export interface BookingRow {
   notes: string | null;
 }
 
-const BOOKING_COLUMNS = `id, organization_id AS "organizationId", professional_id AS "professionalId",
-  service_id AS "serviceId", client_id AS "clientId",
-  to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "startsAt",
-  to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "endsAt",
-  status, notes`;
-
 export interface CreateBookingInput {
   professionalId: string;
   serviceId: string;
-  startsAt: string; // ISO-8601 with offset
+  startsAt: string;
   clientId?: string | undefined;
   notes?: string | undefined;
 }
 
-export interface StoredResponse {
-  status: number;
-  body: BookingRow;
-  replayed: boolean;
-}
-
-/**
- * Creates a booking exactly once per (user, Idempotency-Key).
- *
- * The idempotency row is inserted inside the same transaction as the booking. A concurrent request with the
- * same key blocks on the primary-key insert until the first transaction finishes, then reads the stored
- * response. If the first transaction failed, its key row was rolled back and the retry runs normally.
- */
-export async function createBooking(
-  pool: Pool, userId: string, orgId: string, idempotencyKey: string, input: CreateBookingInput,
-): Promise<StoredResponse> {
-  const fingerprint = requestHash(`POST /v1/organizations/${orgId}/bookings`, input);
-
-  return withTransaction(pool, async (c) => {
-    const inserted = await c.query(
-      `INSERT INTO idempotency_keys (user_id, key, request_hash) VALUES ($1, $2, $3)
-       ON CONFLICT (user_id, key) DO NOTHING`,
-      [userId, idempotencyKey, fingerprint]);
-
-    if (inserted.rowCount === 0) {
-      const prev = await c.query<{ request_hash: string; response_status: number | null; response_body: BookingRow | null }>(
-        'SELECT request_hash, response_status, response_body FROM idempotency_keys WHERE user_id = $1 AND key = $2',
-        [userId, idempotencyKey]);
-      const row = prev.rows[0]!;
-      if (row.request_hash !== fingerprint) {
-        throw unprocessable('IDEMPOTENCY_KEY_REUSED', 'This Idempotency-Key was already used with a different request');
-      }
-      if (row.response_status === null || row.response_body === null) {
-        throw conflict('A request with this Idempotency-Key is still being processed');
-      }
-      return { status: row.response_status, body: row.response_body, replayed: true };
-    }
-
-    const role = await requireRole(c, userId, orgId, ['admin', 'staff', 'client']);
-    const clientId = await resolveClient(c, role, userId, orgId, input.clientId);
-    const booking = await insertBooking(c, orgId, clientId, input);
-
-    await c.query(
-      'UPDATE idempotency_keys SET response_status = 201, response_body = $3 WHERE user_id = $1 AND key = $2',
-      [userId, idempotencyKey, JSON.stringify(booking)]);
-    return { status: 201, body: booking, replayed: false };
-  });
-}
-
-async function resolveClient(c: pg.PoolClient, role: Role, userId: string, orgId: string, requested?: string): Promise<string> {
-  if (!requested || requested === userId) return userId;
-  if (!STAFF_OR_ADMIN.includes(role)) {
-    throw new AppError(403, 'FORBIDDEN', 'Clients can only book for themselves');
-  }
-  const member = await c.query('SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2', [orgId, requested]);
-  if (member.rowCount === 0) throw unprocessable('VALIDATION_ERROR', 'clientId is not a member of this organization');
-  return requested;
-}
-
-async function insertBooking(c: pg.PoolClient, orgId: string, clientId: string, input: CreateBookingInput): Promise<BookingRow> {
-  // Load service and professional scoped to the organization: ids from another tenant simply "do not exist".
-  const svc = await c.query<{ duration_minutes: number }>(
-    'SELECT duration_minutes FROM services WHERE id = $1 AND organization_id = $2 AND active', [input.serviceId, orgId]);
-  if (svc.rowCount === 0) throw notFound('Service');
-  const pro = await c.query('SELECT 1 FROM professionals WHERE id = $1 AND organization_id = $2 AND active', [input.professionalId, orgId]);
-  if (pro.rowCount === 0) throw notFound('Professional');
-
-  // Times: the server computes ends_at from the service duration; working hours are compared in the
-  // organization's own timezone so DST changes are handled by PostgreSQL's tz database.
-  const check = await c.query<{ in_past: boolean; within_hours: boolean }>(
-    `WITH t AS (
-       SELECT $1::timestamptz AS starts_at, $1::timestamptz + make_interval(mins => $2) AS ends_at, o.timezone
-       FROM organizations o WHERE o.id = $3
-     )
-     SELECT t.starts_at <= now() AS in_past,
-            EXISTS (
-              SELECT 1 FROM working_hours wh
-              WHERE wh.professional_id = $4
-                AND wh.weekday = extract(isodow FROM t.starts_at AT TIME ZONE t.timezone)
-                AND (t.starts_at AT TIME ZONE t.timezone)::time >= wh.start_time
-                AND (t.ends_at AT TIME ZONE t.timezone) <= (t.starts_at AT TIME ZONE t.timezone)::date + wh.end_time
-            ) AS within_hours
-     FROM t`,
-    [input.startsAt, svc.rows[0]!.duration_minutes, orgId, input.professionalId]);
-  const { in_past, within_hours } = check.rows[0]!;
-  if (in_past) throw unprocessable('VALIDATION_ERROR', 'startsAt must be in the future');
-  if (!within_hours) throw unprocessable('OUTSIDE_WORKING_HOURS', 'The requested time is outside the professional\'s working hours');
-
-  try {
-    const { rows } = await c.query<BookingRow>(
-      `INSERT INTO bookings (organization_id, professional_id, service_id, client_id, starts_at, ends_at, notes)
-       VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz + make_interval(mins => $6), $7)
-       RETURNING ${BOOKING_COLUMNS}`,
-      [orgId, input.professionalId, input.serviceId, clientId, input.startsAt, svc.rows[0]!.duration_minutes, input.notes ?? null]);
-    return rows[0]!;
-  } catch (err) {
-    if (pgErrorCode(err) === PgCodes.exclusionViolation && pgConstraint(err) === 'bookings_no_overlap') {
-      throw conflict('The professional already has a booking that overlaps this time', 'SLOT_UNAVAILABLE');
-    }
-    throw err;
-  }
-}
-
-export interface ListFilters {
+export interface BookingFilters {
   page: number;
   pageSize: number;
   from?: string | undefined;
   to?: string | undefined;
   professionalId?: string | undefined;
-  status?: 'confirmed' | 'cancelled' | undefined;
+  status?: Booking['status'] | undefined;
 }
 
-/** Clients only see their own bookings; staff and admins see the whole organization. */
-export async function listBookings(pool: Pool, userId: string, orgId: string, f: ListFilters) {
-  const role = await requireRole(pool, userId, orgId, ['admin', 'staff', 'client']);
-  const where = ['organization_id = $1'];
-  const params: unknown[] = [orgId];
-  const add = (sql: string, value: unknown) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
-  if (role === 'client') add('client_id = ?', userId);
-  if (f.from) add('starts_at >= ?', f.from);
-  if (f.to) add('starts_at < ?', f.to);
-  if (f.professionalId) add('professional_id = ?', f.professionalId);
-  if (f.status) add('status = ?', f.status);
-
-  const whereSql = where.join(' AND ');
-  const total = await pool.query<{ count: string }>(`SELECT count(*) FROM bookings WHERE ${whereSql}`, params);
-  const { rows } = await pool.query<BookingRow>(
-    `SELECT ${BOOKING_COLUMNS} FROM bookings WHERE ${whereSql} ORDER BY starts_at, id LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
-    [...params, f.pageSize, (f.page - 1) * f.pageSize]);
-  return { data: rows, meta: { page: f.page, pageSize: f.pageSize, total: Number(total.rows[0]!.count) } };
+export interface AvailabilityQuery {
+  professionalId: string;
+  serviceId: string;
+  date: string;
+  stepMinutes: number;
 }
 
-export async function cancelBooking(pool: Pool, userId: string, orgId: string, bookingId: string): Promise<BookingRow> {
-  return withTransaction(pool, async (c) => {
-    const role = await requireRole(c, userId, orgId, ['admin', 'staff', 'client']);
-    const found = await c.query<{ client_id: string; status: string; started: boolean }>(
-      'SELECT client_id, status, starts_at <= now() AS started FROM bookings WHERE id = $1 AND organization_id = $2 FOR UPDATE',
-      [bookingId, orgId]);
-    const b = found.rows[0];
-    // A client asking about someone else's booking gets 404, same as a non-existent one.
-    if (!b || (role === 'client' && b.client_id !== userId)) throw notFound('Booking');
-    if (b.status === 'cancelled') throw conflict('Booking is already cancelled');
-    if (b.started) throw unprocessable('VALIDATION_ERROR', 'Bookings that already started cannot be cancelled');
-    const { rows } = await c.query<BookingRow>(
-      `UPDATE bookings SET status = 'cancelled', cancelled_at = now() WHERE id = $1 RETURNING ${BOOKING_COLUMNS}`, [bookingId]);
-    return rows[0]!;
+const IDEMPOTENCY_RETENTION_HOURS = 24;
+const utcIso = (column: string) =>
+  `(rtrim(rtrim(to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '0'), '.') || 'Z')`;
+const BOOKING_COLUMNS = `id, organization_id AS "organizationId",
+  professional_id AS "professionalId", service_id AS "serviceId", client_id AS "clientId",
+  ${utcIso('starts_at')} AS "startsAt", ${utcIso('ends_at')} AS "endsAt", status, notes`;
+
+/** The key and the booking share a transaction, so a failed attempt leaves the key unused. */
+export async function createBooking(
+  pool: Pool,
+  userId: string,
+  orgId: string,
+  idempotencyKey: string,
+  input: CreateBookingInput,
+): Promise<{ booking: Booking; replayed: boolean }> {
+  const fingerprint = requestHash(`POST /v1/organizations/${orgId}/bookings`, input);
+  return withTransaction(pool, async (db) => {
+    const role = await requireRole(db, userId, orgId, ANY_MEMBER);
+    const clientId = await resolveClient(db, role, userId, orgId, input.clientId);
+    const inserted = await db.query(
+      `INSERT INTO idempotency_keys (user_id, key, request_hash) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, key) DO NOTHING`,
+      [userId, idempotencyKey, fingerprint],
+    );
+    if (!inserted.rowCount) {
+      const booking = await findReplay(db, userId, idempotencyKey, fingerprint);
+      return { booking, replayed: true };
+    }
+    const booking = await insertBooking(db, orgId, clientId, input);
+    await db.query(
+      `UPDATE idempotency_keys SET response_status = 201, response_body = $3
+       WHERE user_id = $1 AND key = $2`,
+      [userId, idempotencyKey, JSON.stringify(booking)],
+    );
+    return { booking, replayed: false };
   });
 }
 
-/** Free slots for one professional + service on a local calendar date of the organization. */
-export async function availability(pool: Pool, userId: string, orgId: string, q: { professionalId: string; serviceId: string; date: string; stepMinutes: number }) {
-  await requireRole(pool, userId, orgId, ['admin', 'staff', 'client']);
-  const svc = await pool.query<{ duration_minutes: number }>(
-    'SELECT duration_minutes FROM services WHERE id = $1 AND organization_id = $2 AND active', [q.serviceId, orgId]);
-  if (svc.rowCount === 0) throw notFound('Service');
-  const pro = await pool.query('SELECT 1 FROM professionals WHERE id = $1 AND organization_id = $2 AND active', [q.professionalId, orgId]);
-  if (pro.rowCount === 0) throw notFound('Professional');
+export async function purgeIdempotencyKeys(pool: Pool): Promise<number> {
+  const result = await pool.query(
+    'DELETE FROM idempotency_keys WHERE created_at < now() - make_interval(hours => $1)',
+    [IDEMPOTENCY_RETENTION_HOURS],
+  );
+  return result.rowCount ?? 0;
+}
 
-  const { rows } = await pool.query<{ startsAt: string; endsAt: string }>(
-    `WITH o AS (SELECT timezone FROM organizations WHERE id = $1),
-     candidates AS (
-       SELECT (gs AT TIME ZONE o.timezone) AS starts_at,
-              ((gs + make_interval(mins => $4)) AT TIME ZONE o.timezone) AS ends_at
-       FROM o, working_hours wh,
-            generate_series($3::date + wh.start_time,
-                            $3::date + wh.end_time - make_interval(mins => $4),
-                            make_interval(mins => $5)) AS gs
+export async function listBookings(
+  pool: Pool,
+  userId: string,
+  orgId: string,
+  filters: BookingFilters,
+) {
+  const role = await requireRole(pool, userId, orgId, ANY_MEMBER);
+  const { page, pageSize } = filters;
+  const params: unknown[] = [orgId];
+  const conditions = ['organization_id = $1'];
+  const addCondition = (expression: string, value: unknown) => {
+    if (value === undefined) return;
+    params.push(value);
+    conditions.push(`${expression} $${params.length}`);
+  };
+  addCondition('client_id =', role === 'client' ? userId : undefined);
+  addCondition('starts_at >=', filters.from);
+  addCondition('starts_at <', filters.to);
+  addCondition('professional_id =', filters.professionalId);
+  addCondition('status =', filters.status);
+  const where = conditions.join(' AND ');
+  const [count, bookings] = await Promise.all([
+    pool.query<{ total: string }>(`SELECT count(*) AS total FROM bookings WHERE ${where}`, params),
+    pool.query<Booking>(
+      `SELECT ${BOOKING_COLUMNS} FROM bookings WHERE ${where} ORDER BY starts_at, id
+       LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
+  ]);
+  return { data: bookings.rows, meta: { page, pageSize, total: Number(count.rows[0]!.total) } };
+}
+
+export async function cancelBooking(
+  pool: Pool,
+  userId: string,
+  orgId: string,
+  bookingId: string,
+): Promise<Booking> {
+  return withTransaction(pool, async (db) => {
+    const role = await requireRole(db, userId, orgId, ANY_MEMBER);
+    const { rows } = await db.query<{ clientId: string; status: string; started: boolean }>(
+      `SELECT client_id AS "clientId", status, starts_at <= now() AS started
+       FROM bookings WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+      [bookingId, orgId],
+    );
+    const current = rows[0];
+    if (!current || (role === 'client' && current.clientId !== userId)) throw notFound('Booking');
+    if (current.status === 'cancelled') throw conflict('Booking is already cancelled');
+    if (current.started) {
+      throw unprocessable('VALIDATION_ERROR', 'Bookings that already started cannot be cancelled');
+    }
+    const cancelled = await db.query<Booking>(
+      `UPDATE bookings SET status = 'cancelled', cancelled_at = now()
+       WHERE id = $1 RETURNING ${BOOKING_COLUMNS}`,
+      [bookingId],
+    );
+    return cancelled.rows[0]!;
+  });
+}
+
+export async function getAvailability(
+  pool: Pool,
+  userId: string,
+  orgId: string,
+  query: AvailabilityQuery,
+) {
+  const { professionalId, serviceId, date, stepMinutes } = query;
+  await requireRole(pool, userId, orgId, ANY_MEMBER);
+  const duration = await findServiceDuration(pool, orgId, serviceId);
+  await requireProfessional(pool, orgId, professionalId);
+  const organization = await pool.query<{ timezone: string }>(
+    'SELECT timezone FROM organizations WHERE id = $1',
+    [orgId],
+  );
+  const timezone = organization.rows[0]!.timezone;
+  // Stepping through instants keeps both occurrences of a repeated local hour.
+  const { rows: slots } = await pool.query<{ startsAt: string; endsAt: string }>(
+    `WITH candidates AS (
+       SELECT slot AS starts_at, slot + make_interval(mins => $4) AS ends_at
+       FROM working_hours wh,
+            generate_series(($3::date + wh.start_time) AT TIME ZONE $1,
+                            (($3::date + wh.end_time) AT TIME ZONE $1) - make_interval(mins => $4),
+                            make_interval(mins => $5)) AS slot
        WHERE wh.professional_id = $2 AND wh.weekday = extract(isodow FROM $3::date)
+         AND (slot AT TIME ZONE $1) >= $3::date + wh.start_time
+         AND ((slot + make_interval(mins => $4)) AT TIME ZONE $1) <= $3::date + wh.end_time
      )
-     SELECT to_char(starts_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "startsAt",
-            to_char(ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS "endsAt"
+     SELECT ${utcIso('c.starts_at')} AS "startsAt", ${utcIso('c.ends_at')} AS "endsAt"
      FROM candidates c
-     WHERE c.starts_at > now()
-       AND NOT EXISTS (
-         SELECT 1 FROM bookings b
-         WHERE b.professional_id = $2 AND b.status = 'confirmed'
-           AND tstzrange(b.starts_at, b.ends_at, '[)') && tstzrange(c.starts_at, c.ends_at, '[)'))
+     WHERE c.starts_at > now() AND NOT EXISTS (
+       SELECT 1 FROM bookings b
+       WHERE b.professional_id = $2 AND b.status = 'confirmed'
+         AND tstzrange(b.starts_at, b.ends_at, '[)') && tstzrange(c.starts_at, c.ends_at, '[)')
+     )
      ORDER BY c.starts_at`,
-    [orgId, q.professionalId, q.date, svc.rows[0]!.duration_minutes, q.stepMinutes]);
-  const tz = await pool.query<{ timezone: string }>('SELECT timezone FROM organizations WHERE id = $1', [orgId]);
-  return { date: q.date, timezone: tz.rows[0]!.timezone, slots: rows };
+    [timezone, professionalId, date, duration, stepMinutes],
+  );
+  return { date, timezone, slots };
+}
+
+async function findReplay(
+  db: PoolClient,
+  userId: string,
+  key: string,
+  fingerprint: string,
+): Promise<Booking> {
+  const { rows } = await db.query<{ requestHash: string; booking: Booking | null }>(
+    `SELECT request_hash AS "requestHash", response_body AS booking
+     FROM idempotency_keys WHERE user_id = $1 AND key = $2`,
+    [userId, key],
+  );
+  const stored = rows[0];
+  if (stored && stored.requestHash !== fingerprint) {
+    throw unprocessable(
+      'IDEMPOTENCY_KEY_REUSED',
+      'This Idempotency-Key was already used with a different request',
+    );
+  }
+  if (!stored?.booking) throw conflict('This Idempotency-Key is being processed, try again');
+  return stored.booking;
+}
+
+async function resolveClient(
+  db: PoolClient,
+  role: Role,
+  userId: string,
+  orgId: string,
+  requested = userId,
+): Promise<string> {
+  if (requested === userId) return userId;
+  if (!STAFF_OR_ADMIN.includes(role)) throw forbidden('Clients can only book for themselves');
+  const member = await db.query(
+    'SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2',
+    [orgId, requested],
+  );
+  if (!member.rowCount) {
+    throw unprocessable('VALIDATION_ERROR', 'clientId is not a member of this organization');
+  }
+  return requested;
+}
+
+async function findServiceDuration(
+  db: Queryable,
+  orgId: string,
+  serviceId: string,
+): Promise<number> {
+  const { rows } = await db.query<{ duration: number }>(
+    `SELECT duration_minutes AS duration FROM services
+     WHERE id = $1 AND organization_id = $2 AND active`,
+    [serviceId, orgId],
+  );
+  if (!rows[0]) throw notFound('Service');
+  return rows[0].duration;
+}
+
+async function requireProfessional(
+  db: Queryable,
+  orgId: string,
+  professionalId: string,
+): Promise<void> {
+  const professional = await db.query(
+    'SELECT 1 FROM professionals WHERE id = $1 AND organization_id = $2 AND active',
+    [professionalId, orgId],
+  );
+  if (!professional.rowCount) throw notFound('Professional');
+}
+
+async function insertBooking(
+  db: PoolClient,
+  orgId: string,
+  clientId: string,
+  input: CreateBookingInput,
+): Promise<Booking> {
+  const { professionalId, serviceId, startsAt, notes } = input;
+  const duration = await findServiceDuration(db, orgId, serviceId);
+  await requireProfessional(db, orgId, professionalId);
+  const schedule = await db.query<{ inPast: boolean; withinHours: boolean }>(
+    `WITH slot AS (
+       SELECT $1::timestamptz AS starts_at,
+              $1::timestamptz AT TIME ZONE o.timezone AS local_start,
+              ($1::timestamptz + make_interval(mins => $2)) AT TIME ZONE o.timezone AS local_end
+       FROM organizations o WHERE o.id = $3
+     )
+     SELECT slot.starts_at <= now() AS "inPast",
+            EXISTS (
+              SELECT 1 FROM working_hours wh
+              WHERE wh.professional_id = $4
+                AND wh.weekday = extract(isodow FROM slot.local_start)
+                AND slot.local_start::time >= wh.start_time
+                AND slot.local_end <= slot.local_start::date + wh.end_time
+            ) AS "withinHours"
+     FROM slot`,
+    [startsAt, duration, orgId, professionalId],
+  );
+  const { inPast, withinHours } = schedule.rows[0]!;
+  if (inPast) throw unprocessable('VALIDATION_ERROR', 'startsAt must be in the future');
+  if (!withinHours) {
+    throw unprocessable(
+      'OUTSIDE_WORKING_HOURS',
+      "The requested time is outside the professional's working hours",
+    );
+  }
+  try {
+    const { rows } = await db.query<Booking>(
+      `INSERT INTO bookings
+         (organization_id, professional_id, service_id, client_id, starts_at, ends_at, notes)
+       VALUES ($1, $2, $3, $4, $5::timestamptz,
+               $5::timestamptz + make_interval(mins => $6), $7)
+       RETURNING ${BOOKING_COLUMNS}`,
+      [orgId, professionalId, serviceId, clientId, startsAt, duration, notes ?? null],
+    );
+    return rows[0]!;
+  } catch (err) {
+    if (
+      pgErrorCode(err) === PgCodes.exclusionViolation &&
+      pgConstraint(err) === 'bookings_no_overlap'
+    ) {
+      throw conflict(
+        'The professional already has a booking that overlaps this time',
+        'SLOT_UNAVAILABLE',
+      );
+    }
+    throw err;
+  }
 }

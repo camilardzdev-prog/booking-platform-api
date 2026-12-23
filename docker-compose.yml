@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres # local development only
       POSTGRES_DB: booking
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d booking"]
@@ -25,8 +25,9 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@db:5432/booking
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       LOG_LEVEL: info
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     depends_on:
       db: { condition: service_healthy }
       migrate: { condition: service_completed_successfully }

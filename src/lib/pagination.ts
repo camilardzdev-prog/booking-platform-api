@@ -5,14 +5,11 @@ export const PaginationQuery = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-export const pageMeta = z.object({
+const PageMeta = z.object({
   page: z.number().int(),
   pageSize: z.number().int(),
   total: z.number().int(),
 });
 
-export function paginated<T extends z.ZodTypeAny>(item: T) {
-  return z.object({ data: z.array(item), meta: pageMeta });
-}
-
-export const offsetOf = (page: number, pageSize: number) => (page - 1) * pageSize;
+export const paginated = <T extends z.ZodType>(item: T) =>
+  z.object({ data: z.array(item), meta: PageMeta });

@@ -2,9 +2,9 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type pg from 'pg';
 
-const LOCK_ID = 727_001; // arbitrary constant: serialises concurrent migration runs
+const LOCK_ID = 727_001;
 
-/** Applies pending `NNN_name.sql` files in order, each in its own transaction. Returns applied names. */
+/** Applies pending `NNN_name.sql` files in order and returns their names. */
 export async function runMigrations(pool: pg.Pool, dir: string): Promise<string[]> {
   const client = await pool.connect();
   const applied: string[] = [];
@@ -13,7 +13,9 @@ export async function runMigrations(pool: pg.Pool, dir: string): Promise<string[
     await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
       name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`);
     const done = new Set(
-      (await client.query<{ name: string }>('SELECT name FROM schema_migrations')).rows.map((r) => r.name),
+      (await client.query<{ name: string }>('SELECT name FROM schema_migrations')).rows.map(
+        (r) => r.name,
+      ),
     );
     const files = (await readdir(dir)).filter((f) => /^\d{3}_.+\.sql$/.test(f)).sort();
     for (const file of files) {
@@ -27,7 +29,7 @@ export async function runMigrations(pool: pg.Pool, dir: string): Promise<string[
         applied.push(file);
       } catch (err) {
         await client.query('ROLLBACK');
-        throw new Error(`Migration ${file} failed: ${(err as Error).message}`);
+        throw new Error(`Migration ${file} failed: ${(err as Error).message}`, { cause: err });
       }
     }
     return applied;

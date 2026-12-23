@@ -3,8 +3,9 @@ import { canonicalJson, requestHash } from '../../src/lib/request-hash.js';
 
 describe('canonicalJson', () => {
   it('sorts keys recursively so key order does not change the output', () => {
-    expect(canonicalJson({ b: 1, a: { d: 2, c: [3, { f: 4, e: 5 }] } }))
-      .toBe(canonicalJson({ a: { c: [3, { e: 5, f: 4 }], d: 2 }, b: 1 }));
+    expect(canonicalJson({ b: 1, a: { d: 2, c: [3, { f: 4, e: 5 }] } })).toBe(
+      canonicalJson({ a: { c: [3, { e: 5, f: 4 }], d: 2 }, b: 1 }),
+    );
   });
   it('drops undefined properties like JSON.stringify does', () => {
     expect(canonicalJson({ a: 1, b: undefined })).toBe('{"a":1}');

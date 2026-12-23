@@ -26,22 +26,23 @@ export class AppError extends Error {
 export const notFound = (what: string) => new AppError(404, 'NOT_FOUND', `${what} not found`);
 export const forbidden = (message = 'You do not have permission to perform this action') =>
   new AppError(403, 'FORBIDDEN', message);
-export const unauthorized = (message = 'Authentication required') => new AppError(401, 'UNAUTHORIZED', message);
-export const conflict = (message: string, code: ErrorCode = 'CONFLICT') => new AppError(409, code, message);
+export const unauthorized = (message = 'Authentication required') =>
+  new AppError(401, 'UNAUTHORIZED', message);
+export const conflict = (message: string, code: ErrorCode = 'CONFLICT') =>
+  new AppError(409, code, message);
 export const unprocessable = (code: ErrorCode, message: string, details?: unknown) =>
   new AppError(422, code, message, details);
 
-/** PostgreSQL SQLSTATE codes we translate into domain errors. */
 export const PgCodes = {
   uniqueViolation: '23505',
-  foreignKeyViolation: '23503',
   exclusionViolation: '23P01',
-  checkViolation: '23514',
-  invalidTextRepresentation: '22P02',
 } as const;
 
+/** SQLSTATE codes caused by values PostgreSQL cannot represent. */
+export const INVALID_VALUE_CODES = new Set(['22P02', '22007', '22008', '22009', '22021']);
+
 export function pgErrorCode(err: unknown): string | undefined {
-  if (typeof err === 'object' && err !== null && 'code' in err && typeof (err as { code: unknown }).code === 'string') {
+  if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
     return (err as { code: string }).code;
   }
   return undefined;
@@ -49,7 +50,7 @@ export function pgErrorCode(err: unknown): string | undefined {
 
 export function pgConstraint(err: unknown): string | undefined {
   if (typeof err === 'object' && err !== null && 'constraint' in err) {
-    const c = (err as { constraint: unknown }).constraint;
+    const c = err.constraint;
     return typeof c === 'string' ? c : undefined;
   }
   return undefined;

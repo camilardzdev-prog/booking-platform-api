@@ -4,12 +4,14 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/lib/db.js';
 
-// Building the app does not touch the database; a dummy URL is enough to render the spec.
+// Rendering the spec never opens a connection.
 const config = loadConfig({
   DATABASE_URL: 'postgres://unused:unused@127.0.0.1:1/unused',
-  JWT_SECRET: 'x'.repeat(32), LOG_LEVEL: 'silent', NODE_ENV: 'test',
+  JWT_SECRET: 'x'.repeat(32),
+  LOG_LEVEL: 'silent',
+  NODE_ENV: 'test',
 });
-const pool = createPool(config.DATABASE_URL, 1);
+const pool = createPool(config.DATABASE_URL, { max: 1 });
 const app = await buildApp({ config, pool });
 await app.ready();
 const out = path.resolve(import.meta.dirname, '../openapi.json');

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 
-/** Canonical JSON: object keys sorted recursively so semantically equal bodies hash the same. */
+/** Sorts keys recursively so equal bodies produce the same hash. */
 export function canonicalJson(value: unknown): string {
   if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
   if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
@@ -10,7 +10,6 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(',')}}`;
 }
 
-/** Fingerprint of an idempotent request: route identity + canonical body. */
 export function requestHash(scope: string, body: unknown): string {
   return createHash('sha256').update(scope).update('\n').update(canonicalJson(body)).digest('hex');
 }

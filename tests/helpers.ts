@@ -5,14 +5,21 @@ import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createPool, type Pool } from '../src/lib/db.js';
 
-export interface TestContext { app: FastifyInstance; pool: Pool }
+export interface TestContext {
+  app: FastifyInstance;
+  pool: Pool;
+}
 
 export async function createTestApp(): Promise<TestContext> {
   const config = loadConfig({
-    NODE_ENV: 'test', DATABASE_URL: inject('databaseUrl'), JWT_SECRET: 'test-secret-'.padEnd(48, 'x'),
-    LOG_LEVEL: 'silent', RATE_LIMIT_MAX: '10000', AUTH_RATE_LIMIT_MAX: '10000',
+    NODE_ENV: 'test',
+    DATABASE_URL: inject('databaseUrl'),
+    JWT_SECRET: 'test-secret-'.padEnd(48, 'x'),
+    LOG_LEVEL: 'silent',
+    RATE_LIMIT_MAX: '10000',
+    AUTH_RATE_LIMIT_MAX: '10000',
   });
-  const pool = createPool(config.DATABASE_URL, 20);
+  const pool = createPool(config.DATABASE_URL, { max: 20 });
   const app = await buildApp({ config, pool });
   await app.ready();
   return { app, pool };
@@ -29,43 +36,98 @@ export const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 export async function registerAndLogin(app: FastifyInstance, name = 'Test User') {
   const email = `${unique('user')}@example.test`;
   const password = 'correct-horse-battery';
-  const reg = await app.inject({ method: 'POST', url: '/v1/auth/register', payload: { email, password, name } });
+  const reg = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/register',
+    payload: { email, password, name },
+  });
   if (reg.statusCode !== 201) throw new Error(`register failed: ${reg.body}`);
-  const login = await app.inject({ method: 'POST', url: '/v1/auth/login', payload: { email, password } });
+  const login = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/login',
+    payload: { email, password },
+  });
   return { id: reg.json().id as string, email, token: login.json().accessToken as string };
 }
 
 export interface SeededOrg {
-  orgId: string; admin: { id: string; email: string; token: string };
-  professionalId: string; serviceId: string; timezone: string;
+  orgId: string;
+  admin: { id: string; email: string; token: string };
+  professionalId: string;
+  serviceId: string;
+  timezone: string;
 }
 
 /** Org with one professional working Mon–Sat 09:00–18:00 local time and a 60-minute service. */
-export async function seedOrg(app: FastifyInstance, timezone = 'America/Argentina/Buenos_Aires'): Promise<SeededOrg> {
+export async function seedOrg(
+  app: FastifyInstance,
+  timezone = 'America/Argentina/Buenos_Aires',
+): Promise<SeededOrg> {
   const admin = await registerAndLogin(app, 'Admin');
   const org = await app.inject({
-    method: 'POST', url: '/v1/organizations', headers: bearer(admin.token),
+    method: 'POST',
+    url: '/v1/organizations',
+    headers: bearer(admin.token),
     payload: { name: 'Test Studio', slug: unique('studio'), timezone },
   });
   if (org.statusCode !== 201) throw new Error(`org failed: ${org.body}`);
   const orgId = org.json().id as string;
-  const pro = await app.inject({ method: 'POST', url: `/v1/organizations/${orgId}/professionals`, headers: bearer(admin.token), payload: { name: 'Ana' } });
+  const pro = await app.inject({
+    method: 'POST',
+    url: `/v1/organizations/${orgId}/professionals`,
+    headers: bearer(admin.token),
+    payload: { name: 'Ana' },
+  });
   const professionalId = pro.json().id as string;
   const blocks = [1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start: '09:00', end: '18:00' }));
-  const hours = await app.inject({ method: 'PUT', url: `/v1/organizations/${orgId}/professionals/${professionalId}/working-hours`, headers: bearer(admin.token), payload: { blocks } });
+  const hours = await app.inject({
+    method: 'PUT',
+    url: `/v1/organizations/${orgId}/professionals/${professionalId}/working-hours`,
+    headers: bearer(admin.token),
+    payload: { blocks },
+  });
   if (hours.statusCode !== 200) throw new Error(`hours failed: ${hours.body}`);
-  const svc = await app.inject({ method: 'POST', url: `/v1/organizations/${orgId}/services`, headers: bearer(admin.token), payload: { name: 'Haircut', durationMinutes: 60, priceCents: 1500000 } });
+  const svc = await app.inject({
+    method: 'POST',
+    url: `/v1/organizations/${orgId}/services`,
+    headers: bearer(admin.token),
+    payload: { name: 'Haircut', durationMinutes: 60, priceCents: 1500000 },
+  });
   return { orgId, admin, professionalId, serviceId: svc.json().id as string, timezone };
 }
 
-export async function addMember(app: FastifyInstance, org: SeededOrg, role: 'admin' | 'staff' | 'client') {
+export function invite(
+  app: FastifyInstance,
+  org: SeededOrg,
+  email: string,
+  role: 'admin' | 'staff' | 'client',
+) {
+  return app.inject({
+    method: 'POST',
+    url: `/v1/organizations/${org.orgId}/invitations`,
+    headers: bearer(org.admin.token),
+    payload: { email, role },
+  });
+}
+
+export async function addMember(
+  app: FastifyInstance,
+  org: SeededOrg,
+  role: 'admin' | 'staff' | 'client',
+) {
   const user = await registerAndLogin(app, role);
-  const res = await app.inject({ method: 'PUT', url: `/v1/organizations/${org.orgId}/members`, headers: bearer(org.admin.token), payload: { email: user.email, role } });
+  const invitation = await invite(app, org, user.email, role);
+  const res = await app.inject({
+    method: 'POST',
+    url: '/v1/invitations/accept',
+    headers: bearer(user.token),
+    payload: { token: invitation.json().token },
+  });
   if (res.statusCode !== 200) throw new Error(`add member failed: ${res.body}`);
   return user;
 }
 
-/** A Wednesday at least 7 days ahead, as YYYY-MM-DD (UTC calendar; fine for UTC-3 local times used in tests). */
+/** A Wednesday at least 7 days ahead, as YYYY-MM-DD. */
 export function futureWednesday(weeksAhead = 1): string {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + 7 * weeksAhead);

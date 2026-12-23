@@ -1,16 +1,36 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { createPool } from './lib/db.js';
+import { purgeIdempotencyKeys } from './modules/bookings/service.js';
+
+const PURGE_INTERVAL_MS = 60 * 60 * 1000;
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const config = loadConfig();
-const pool = createPool(config.DATABASE_URL);
+const pool = createPool(config.DATABASE_URL, { statement_timeout: 15_000 });
 const app = await buildApp({ config, pool });
 
+const purge = setInterval(() => {
+  purgeIdempotencyKeys(pool).catch((err: unknown) =>
+    app.log.error({ err }, 'idempotency key purge failed'),
+  );
+}, PURGE_INTERVAL_MS);
+purge.unref();
+
+let closing = false;
 const shutdown = async (signal: string) => {
+  if (closing) return;
+  closing = true;
   app.log.info({ signal }, 'shutting down');
-  await app.close();
-  await pool.end();
-  process.exit(0);
+  clearInterval(purge);
+  setTimeout(() => process.exit(1), SHUTDOWN_TIMEOUT_MS).unref();
+  try {
+    await app.close();
+    await pool.end();
+  } catch (err) {
+    app.log.error({ err }, 'shutdown failed');
+    process.exitCode = 1;
+  }
 };
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

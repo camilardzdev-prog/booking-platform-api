@@ -1,10 +1,10 @@
 import fastifyJwt from '@fastify/jwt';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import fp from 'fastify-plugin';
+import type { PoolClient } from 'pg';
 import type { Queryable } from '../lib/db.js';
 import { forbidden, notFound, unauthorized } from '../lib/errors.js';
-
-export type Role = 'admin' | 'staff' | 'client';
+import type { Role } from '../lib/schemas.js';
 
 declare module '@fastify/jwt' {
   interface FastifyJWT {
@@ -24,8 +24,16 @@ export interface AuthOptions {
   expiresIn: string;
 }
 
+export const ANY_MEMBER: readonly Role[] = ['admin', 'staff', 'client'];
+export const STAFF_OR_ADMIN: readonly Role[] = ['admin', 'staff'];
+export const ADMIN_ONLY: readonly Role[] = ['admin'];
+
 export const authPlugin = fp<AuthOptions>(async (app: FastifyInstance, opts) => {
-  await app.register(fastifyJwt, { secret: opts.secret, sign: { expiresIn: opts.expiresIn } });
+  await app.register(fastifyJwt, {
+    secret: opts.secret,
+    sign: { algorithm: 'HS256', expiresIn: opts.expiresIn },
+    verify: { algorithms: ['HS256'] },
+  });
   app.decorate('authenticate', async (req: FastifyRequest) => {
     try {
       await req.jwtVerify();
@@ -35,12 +43,13 @@ export const authPlugin = fp<AuthOptions>(async (app: FastifyInstance, opts) => 
   });
 });
 
-/**
- * Loads the caller's role in an organization. Non-members get 404 (not 403) so the API does not
- * reveal which organization ids exist. Members whose role is not allowed get 403.
- * Roles are always read from the database, never from token claims, so revocation is immediate.
- */
-export async function requireRole(db: Queryable, userId: string, orgId: string, allowed: readonly Role[]): Promise<Role> {
+/** Reads the role from the database. Non-members get 404 so organization ids stay private. */
+export async function requireRole(
+  db: Queryable,
+  userId: string,
+  orgId: string,
+  allowed: readonly Role[],
+): Promise<Role> {
   const { rows } = await db.query<{ role: Role }>(
     'SELECT role FROM memberships WHERE organization_id = $1 AND user_id = $2',
     [orgId, userId],
@@ -51,6 +60,7 @@ export async function requireRole(db: Queryable, userId: string, orgId: string, 
   return role;
 }
 
-export const ANY_MEMBER: readonly Role[] = ['admin', 'staff', 'client'];
-export const STAFF_OR_ADMIN: readonly Role[] = ['admin', 'staff'];
-export const ADMIN_ONLY: readonly Role[] = ['admin'];
+/** Serializes membership changes within one organization. */
+export async function lockOrganization(db: PoolClient, orgId: string): Promise<void> {
+  await db.query('SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE', [orgId]);
+}
