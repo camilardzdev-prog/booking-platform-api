@@ -5,14 +5,25 @@
   <img src="docs/images/aurora-light.webp" alt="Aurora interface: weekly agenda on a laptop and appointment booking on a phone">
 </picture>
 
-A REST API for scheduling appointments across independent businesses. Each organization manages its members,
-services, professionals and weekly hours. Clients can book for themselves. Staff and admins can also book for other members.
+[![CI](https://github.com/camilardzdev-prog/booking-platform-api/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/camilardzdev-prog/booking-platform-api/actions/workflows/ci.yml)
+[![Security](https://github.com/camilardzdev-prog/booking-platform-api/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/camilardzdev-prog/booking-platform-api/actions/workflows/security.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+A REST API for businesses that take appointments, such as salons, barbershops and clinics. Each business manages its own
+team, services, opening hours and clients.
+
+**Built with** TypeScript, Node.js, Fastify, PostgreSQL, Zod, Vitest, Docker and GitHub Actions.
+
+## Highlights
+
+- **No double bookings.** A PostgreSQL constraint rejects overlapping appointments, even when requests arrive together.
+- **Separate data per business.** Every request checks membership, and foreign keys stop records from mixing.
+- **Safe retries.** Repeating a request with the same `Idempotency-Key` returns the first booking instead of a new one.
+- **Correct local times.** Opening hours follow each business's timezone, including daylight saving changes.
+- **Accounts confirmed by email.** Argon2id passwords, invitations, password reset and roles for admins, staff and clients.
+- **Tested on real PostgreSQL.** The tests cover concurrency, permissions and timezones, and run on every push.
 
 The image shows Aurora, the reference interface for this API. The frontend is not part of this repository.
-
-PostgreSQL rejects overlapping confirmed appointments for the same professional. A booking that ends at 11:00
-leaves 11:00 available for the next client. The API checks membership and filters queries by organization.
-Composite foreign keys keep the professional and service on a booking in the same organization.
 
 ## Local development
 
@@ -115,6 +126,16 @@ Availability advances in elapsed minutes between opening and closing instants. A
 
 Run `npm test -- tests/integration/timezone.test.ts` with TEST_DATABASE_URL unset to use disposable PostgreSQL. The regression test books every returned slot and compares the saved timestamps with availability.
 
+## Online demo
+
+[render.yaml](render.yaml) deploys the API on Render's free plan with a PostgreSQL database from Neon.
+
+1. Create a Neon project with PostgreSQL 18 and copy its direct connection string, with connection pooling turned off.
+2. Open [Deploy to Render](https://render.com/deploy?repo=https://github.com/camilardzdev-prog/booking-platform-api) and paste it as `DATABASE_URL`.
+
+`DEMO_MODE` opens the demo accounts to visitors, disables email and restores the fictitious data on every start and every
+24 hours. Never enable it with real data. A free service sleeps after 15 minutes, so the first visit takes about a minute.
+
 ## Deployment settings
 
 - Leave `TRUSTED_PROXIES` empty for direct connections. Behind a reverse proxy, list only its IP addresses,
@@ -162,6 +183,6 @@ database. The suite applies migrations and writes fixtures.
 
 ## License
 
-No license has been chosen yet; all rights reserved by the author until one is added.
+Released under the [MIT license](LICENSE).
 
 Made by Aemi Code.

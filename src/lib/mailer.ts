@@ -15,7 +15,14 @@ export interface Mailer {
 }
 
 /** Without SMTP_URL, which production requires, messages are printed to the console. */
-export function createMailer(config: Pick<Config, 'SMTP_URL' | 'MAIL_FROM'>): Mailer {
+export function createMailer(config: Pick<Config, 'SMTP_URL' | 'MAIL_FROM' | 'DEMO_MODE'>): Mailer {
+  if (config.DEMO_MODE) {
+    return {
+      send: async () => {
+        throw new AppError(503, 'MAIL_UNAVAILABLE', 'The demo does not send email');
+      },
+    };
+  }
   if (!config.SMTP_URL) {
     return {
       send: async ({ to, subject, text }) => console.log(`To: ${to}\nSubject: ${subject}\n${text}`),

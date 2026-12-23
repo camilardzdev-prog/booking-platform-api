@@ -36,10 +36,11 @@ const ConfigSchema = z
     RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
     AUTH_RATE_LIMIT_MAX: z.coerce.number().int().positive().default(20),
     METRICS_TOKEN: z.preprocess(emptyAsUndefined, z.string().trim().min(16).optional()),
+    DEMO_MODE: z.stringbool().default(false),
     SMTP_URL: z.preprocess(emptyAsUndefined, z.url({ protocol: /^smtps?$/ }).optional()),
     MAIL_FROM: z.string().min(3).default('Booking Platform <no-reply@booking.test>'),
   })
-  .refine((config) => config.NODE_ENV !== 'production' || config.SMTP_URL, {
+  .refine((config) => config.NODE_ENV !== 'production' || config.DEMO_MODE || config.SMTP_URL, {
     path: ['SMTP_URL'],
     message: 'Required in production',
   });

@@ -1,10 +1,12 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { resetDemo } from './demo.js';
 import { purgeExpired } from './lib/cleanup.js';
 import { createPool } from './lib/db.js';
 import { createMailer } from './lib/mailer.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
+const DEMO_RESET_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const config = loadConfig();
@@ -15,6 +17,13 @@ const purge = setInterval(() => {
   purgeExpired(pool).catch((err: unknown) => app.log.error({ err }, 'expired data purge failed'));
 }, PURGE_INTERVAL_MS);
 purge.unref();
+
+if (config.DEMO_MODE) {
+  await resetDemo(pool);
+  setInterval(() => {
+    resetDemo(pool).catch((err: unknown) => app.log.error({ err }, 'demo reset failed'));
+  }, DEMO_RESET_INTERVAL_MS).unref();
+}
 
 let closing = false;
 const shutdown = async (signal: string) => {

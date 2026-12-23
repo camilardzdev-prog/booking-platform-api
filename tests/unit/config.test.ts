@@ -38,6 +38,7 @@ it('requires a unit in the token lifetime', () => {
 
 it('requires an SMTP server in production', () => {
   const production = { ...base, NODE_ENV: 'production' };
+  expect(loadConfig({ ...production, DEMO_MODE: 'true' }).DEMO_MODE).toBe(true);
   expect(() => loadConfig(production)).toThrow(/SMTP_URL/);
   expect(() => loadConfig({ ...production, SMTP_URL: 'https://mail.test' })).toThrow(/SMTP_URL/);
   expect(loadConfig({ ...production, SMTP_URL: 'smtp://localhost:1025' }).NODE_ENV).toBe(

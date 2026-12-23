@@ -62,5 +62,17 @@ jobs:
           curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:3000/health/ready
           curl -fsS -H 'content-type: application/json' -d '{"email":"ci@example.test"}' http://127.0.0.1:3000/v1/auth/register
           curl -fsS http://127.0.0.1:8025/api/v1/messages | grep -q ci@example.test
+      - name: Check the demo with the command from render.yaml
+        run: |
+          command=$(sed -n 's/^ *dockerCommand: sh -c "\(.*\)"$/\1/p' render.yaml)
+          test -n "$command"
+          docker compose run --detach --name demo --publish 127.0.0.1:3100:3000 \
+            --env DEMO_MODE=true --env SMTP_URL= api sh -c "$command"
+          curl -fsS --retry 20 --retry-delay 2 --retry-all-errors http://127.0.0.1:3100/health/ready
+          curl -fsS -H 'content-type: application/json' \
+            -d '{"email":"client@aurora.test","password":"demo-password-2027"}' \
+            http://127.0.0.1:3100/v1/auth/login | grep -q accessToken
       - if: failure()
-        run: docker compose logs
+        run: |
+          docker compose logs
+          docker logs demo

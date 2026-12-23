@@ -11,6 +11,7 @@ import {
 } from 'fastify-type-provider-zod';
 import { randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
+import { DEMO_EMAILS, DEMO_PASSWORD } from './demo.js';
 import type { Pool } from './lib/db.js';
 import type { Mailer } from './lib/mailer.js';
 import { authRoutes } from './modules/auth/routes.js';
@@ -21,6 +22,10 @@ import { organizationRoutes } from './modules/organizations/routes.js';
 import { authPlugin } from './plugins/auth.js';
 import { metricsPlugin } from './plugins/metrics.js';
 import { registerErrorHandler } from './plugins/error-handler.js';
+
+const DESCRIPTION =
+  "Multi-tenant appointment booking API. All times are UTC on the wire; working hours are defined in each organization's timezone.";
+const DEMO_DESCRIPTION = `${DESCRIPTION}\n\n**Public demo.** Sign in with ${DEMO_EMAILS.join(', ')} and the password \`${DEMO_PASSWORD}\`, then paste the token in Authorize. The data is fictitious and is restored regularly. Do not enter personal information. The demo does not send email.`;
 
 export interface BuildOptions {
   config: Config;
@@ -78,8 +83,7 @@ export async function buildApp({ config, pool, mailer }: BuildOptions): Promise<
       info: {
         title: 'Booking Platform API',
         version: '1.0.0',
-        description:
-          "Multi-tenant appointment booking API. All times are UTC on the wire; working hours are defined in each organization's timezone.",
+        description: config.DEMO_MODE ? DEMO_DESCRIPTION : DESCRIPTION,
       },
       components: {
         securitySchemes: { bearerAuth: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
@@ -108,6 +112,7 @@ export async function buildApp({ config, pool, mailer }: BuildOptions): Promise<
     allowLocal: config.NODE_ENV !== 'production',
   });
 
+  app.get('/', { schema: { hide: true } }, async (_req, reply) => reply.redirect('/docs'));
   app.get(
     '/health/live',
     { schema: { tags: ['health'], summary: 'Liveness probe' } },

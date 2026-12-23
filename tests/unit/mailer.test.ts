@@ -29,6 +29,7 @@ it('delivers messages through SMTP', async () => {
   const mailer = createMailer({
     SMTP_URL: `smtp://127.0.0.1:${port}`,
     MAIL_FROM: 'a@booking.test',
+    DEMO_MODE: false,
   });
   await mailer.send(mail);
   expect(received).toContain('RCPT TO:<user@example.test>');
@@ -38,7 +39,20 @@ it('delivers messages through SMTP', async () => {
 
 it('answers 503 when the SMTP server is unavailable', async () => {
   const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  const mailer = createMailer({ SMTP_URL: 'smtp://127.0.0.1:1', MAIL_FROM: 'a@booking.test' });
+  const mailer = createMailer({
+    SMTP_URL: 'smtp://127.0.0.1:1',
+    MAIL_FROM: 'a@booking.test',
+    DEMO_MODE: false,
+  });
   await expect(mailer.send(mail)).rejects.toMatchObject({ statusCode: 503 });
   expect(logged.mock.calls.flat().join()).not.toContain(mail.to);
+});
+
+it('refuses to send email in the demo', async () => {
+  const mailer = createMailer({
+    SMTP_URL: undefined,
+    MAIL_FROM: 'a@booking.test',
+    DEMO_MODE: true,
+  });
+  await expect(mailer.send(mail)).rejects.toMatchObject({ statusCode: 503 });
 });

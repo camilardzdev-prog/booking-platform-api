@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: booking-platform-api
+    runtime: docker
+    plan: free
+    healthCheckPath: /health/live
+    dockerCommand: sh -c "node dist/migrate-cli.js && exec node --import ./dist/telemetry.js dist/server.js"
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DEMO_MODE
+        value: "true"
