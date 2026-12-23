@@ -21,6 +21,7 @@ export const OrgParams = z.object({ orgId: z.uuid() });
 export const Email = z
   .email()
   .max(254)
+  .meta({ examples: ['client@aurora.test'] })
   .transform((value) => value.toLowerCase());
 
 /** Trimmed text that PostgreSQL can store: NUL characters are rejected. */

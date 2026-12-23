@@ -5,6 +5,7 @@ import { withTransaction, type Pool } from '../../lib/db.js';
 import { notFound, unauthorized } from '../../lib/errors.js';
 import type { Mailer } from '../../lib/mailer.js';
 import { createToken, hashToken } from '../../lib/tokens.js';
+import { DEMO_PASSWORD } from '../../demo.js';
 import { Email, RoleEnum, bearerSecurity, errorResponses, text } from '../../lib/schemas.js';
 
 const REGISTRATION_MINUTES = 30;
@@ -130,7 +131,14 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
       schema: {
         tags: ['auth'],
         summary: 'Exchange credentials for a bearer token',
-        body: z.object({ email: Email, password: z.string().min(1).max(128) }),
+        body: z.object({
+          email: Email,
+          password: z
+            .string()
+            .min(1)
+            .max(128)
+            .meta({ examples: [DEMO_PASSWORD] }),
+        }),
         response: {
           200: z.object({
             accessToken: z.string(),
