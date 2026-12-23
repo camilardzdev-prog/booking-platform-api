@@ -1,0 +1,8 @@
+dist
+coverage
+.pgdata*
+openapi.json
+package-lock.json
+*.md
+*.yml
+*.yaml
