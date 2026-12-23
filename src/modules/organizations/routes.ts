@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { withTransaction, type Pool } from '../../lib/db.js';
-import { PgCodes, conflict, notFound, pgErrorCode, unprocessable } from '../../lib/errors.js';
+import { PgCodes, conflict, notFound, errorCode, unprocessable } from '../../lib/errors.js';
 import { OrgParams, RoleEnum, bearerSecurity, errorResponses, text } from '../../lib/schemas.js';
 import {
   ADMIN_ONLY,
@@ -24,7 +24,7 @@ export const organizationRoutes: FastifyPluginAsyncZod<{ pool: Pool }> = async (
   app.addHook('onRequest', app.authenticate);
 
   app.post(
-    '/',
+    '',
     {
       schema: {
         tags: ['organizations'],
@@ -63,7 +63,7 @@ export const organizationRoutes: FastifyPluginAsyncZod<{ pool: Pool }> = async (
         });
         return await reply.status(201).send(org);
       } catch (err) {
-        if (pgErrorCode(err) === PgCodes.uniqueViolation) throw conflict('Slug already taken');
+        if (errorCode(err) === PgCodes.uniqueViolation) throw conflict('Slug already taken');
         throw err;
       }
     },

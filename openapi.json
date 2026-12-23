@@ -44,7 +44,7 @@
     },
     "/v1/auth/register": {
       "post": {
-        "summary": "Create a user account",
+        "summary": "Request an account. The answer never reveals whether the email is in use.",
         "tags": [
           "auth"
         ],
@@ -60,22 +60,145 @@
                     "maxLength": 254,
                     "format": "email",
                     "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+                  }
+                },
+                "required": [
+                  "email"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
                   },
-                  "password": {
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {},
+                        "requestId": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message",
+                        "requestId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/auth/register/complete": {
+      "post": {
+        "summary": "Create the account with the code received by email",
+        "tags": [
+          "auth"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
                     "type": "string",
-                    "minLength": 10,
-                    "maxLength": 128
+                    "minLength": 1,
+                    "maxLength": 100
                   },
                   "name": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 100
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 10,
+                    "maxLength": 128
                   }
                 },
                 "required": [
-                  "email",
-                  "password",
-                  "name"
+                  "token",
+                  "name",
+                  "password"
                 ]
               }
             }
@@ -501,7 +624,7 @@
         }
       }
     },
-    "/v1/organizations/": {
+    "/v1/organizations": {
       "post": {
         "summary": "Create an organization; the caller becomes its admin",
         "tags": [
@@ -1219,7 +1342,7 @@
     },
     "/v1/organizations/{orgId}/invitations": {
       "post": {
-        "summary": "Invite an email address (admin). The token is returned once.",
+        "summary": "Send an invitation by email (admin)",
         "tags": [
           "invitations"
         ],
@@ -1296,17 +1419,13 @@
                     },
                     "expiresAt": {
                       "type": "string"
-                    },
-                    "token": {
-                      "type": "string"
                     }
                   },
                   "required": [
                     "id",
                     "email",
                     "role",
-                    "expiresAt",
-                    "token"
+                    "expiresAt"
                   ],
                   "additionalProperties": false
                 }

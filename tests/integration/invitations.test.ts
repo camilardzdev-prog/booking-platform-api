@@ -3,6 +3,7 @@ import {
   addMember,
   bearer,
   closeTestApp,
+  codeFor,
   createTestApp,
   invite,
   registerAndLogin,
@@ -44,6 +45,7 @@ describe('invitations', () => {
     expect([known.statusCode, unknown.statusCode]).toEqual([201, 201]);
     expect(Object.keys(known.json())).toEqual(Object.keys(unknown.json()));
     expect(known.body).not.toContain('Private Name');
+    expect(known.body).not.toContain(codeFor(user.email));
     const members = await ctx.app.inject({
       url: `/v1/organizations/${org.orgId}/members`,
       headers: bearer(org.admin.token),
@@ -54,7 +56,8 @@ describe('invitations', () => {
   it('grants the role once and only to the invited email', async () => {
     const user = await registerAndLogin(ctx.app);
     const other = await registerAndLogin(ctx.app);
-    const { token } = (await invite(ctx.app, org, user.email, 'staff')).json();
+    await invite(ctx.app, org, user.email, 'staff');
+    const token = codeFor(user.email);
     expect((await accept(other.token, token)).statusCode).toBe(404);
     const first = await accept(user.token, token);
     expect(first.statusCode).toBe(200);
@@ -65,14 +68,15 @@ describe('invitations', () => {
 
   it('replaces the previous token and rejects expired or revoked ones', async () => {
     const user = await registerAndLogin(ctx.app);
-    const first = (await invite(ctx.app, org, user.email, 'client')).json();
+    await invite(ctx.app, org, user.email, 'client');
+    const replaced = codeFor(user.email);
     const second = (await invite(ctx.app, org, user.email, 'client')).json();
-    expect((await accept(user.token, first.token)).statusCode).toBe(404);
+    expect((await accept(user.token, replaced)).statusCode).toBe(404);
     await ctx.pool.query(
       "UPDATE invitations SET expires_at = now() - interval '1 second' WHERE id = $1",
       [second.id],
     );
-    expect((await accept(user.token, second.token)).statusCode).toBe(404);
+    expect((await accept(user.token, codeFor(user.email))).statusCode).toBe(404);
     const third = (await invite(ctx.app, org, user.email, 'client')).json();
     const revoked = await ctx.app.inject({
       method: 'DELETE',
@@ -80,7 +84,7 @@ describe('invitations', () => {
       headers: bearer(org.admin.token),
     });
     expect(revoked.statusCode).toBe(204);
-    expect((await accept(user.token, third.token)).statusCode).toBe(404);
+    expect((await accept(user.token, codeFor(user.email))).statusCode).toBe(404);
   });
 
   it('lists pending invitations without tokens and only for admins', async () => {
@@ -99,7 +103,8 @@ describe('removing members', () => {
   it('revokes access and the invitations the member created', async () => {
     const admin = await addMember(ctx.app, org, 'admin');
     const guest = await registerAndLogin(ctx.app);
-    const { token } = (await invite(ctx.app, { ...org, admin }, guest.email, 'admin')).json();
+    await invite(ctx.app, { ...org, admin }, guest.email, 'admin');
+    const token = codeFor(guest.email);
     expect((await remove(org.admin.token, admin.id)).statusCode).toBe(204);
     const access = await ctx.app.inject({
       url: `/v1/organizations/${org.orgId}`,

@@ -12,7 +12,7 @@ const config = loadConfig({
   NODE_ENV: 'test',
 });
 const pool = createPool(config.DATABASE_URL, { max: 1 });
-const app = await buildApp({ config, pool });
+const app = await buildApp({ config, pool, mailer: { send: async () => undefined } });
 await app.ready();
 const out = path.resolve(import.meta.dirname, '../openapi.json');
 await writeFile(out, `${JSON.stringify(app.swagger(), null, 2)}\n`);

@@ -1,7 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { withTransaction, type Pool } from '../../lib/db.js';
-import { PgCodes, notFound, pgErrorCode, unprocessable } from '../../lib/errors.js';
+import { PgCodes, notFound, errorCode, unprocessable } from '../../lib/errors.js';
 import { OrgParams, bearerSecurity, errorResponses, text } from '../../lib/schemas.js';
 import { ADMIN_ONLY, ANY_MEMBER, requireRole } from '../../plugins/auth.js';
 
@@ -156,7 +156,7 @@ export const catalogRoutes: FastifyPluginAsyncZod<{ pool: Pool }> = async (app, 
           );
         });
       } catch (err) {
-        if (pgErrorCode(err) === PgCodes.exclusionViolation) {
+        if (errorCode(err) === PgCodes.exclusionViolation) {
           throw unprocessable('VALIDATION_ERROR', 'Working hours overlap on the same weekday');
         }
         throw err;

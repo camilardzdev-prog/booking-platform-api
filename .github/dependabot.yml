@@ -5,9 +5,15 @@ updates:
     schedule: { interval: weekly }
     groups:
       minor-and-patch: { update-types: [minor, patch] }
+    # These follow the PostgreSQL and Node.js versions used in production.
+    ignore:
+      - { dependency-name: embedded-postgres, update-types: ["version-update:semver-major"] }
+      - { dependency-name: "@types/node", update-types: ["version-update:semver-major"] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      - { dependency-name: node, update-types: ["version-update:semver-major"] }

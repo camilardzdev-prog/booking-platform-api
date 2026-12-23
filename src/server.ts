@@ -1,19 +1,18 @@
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
+import { purgeExpired } from './lib/cleanup.js';
 import { createPool } from './lib/db.js';
-import { purgeIdempotencyKeys } from './modules/bookings/service.js';
+import { createMailer } from './lib/mailer.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const config = loadConfig();
 const pool = createPool(config.DATABASE_URL, { statement_timeout: 15_000 });
-const app = await buildApp({ config, pool });
+const app = await buildApp({ config, pool, mailer: createMailer(config) });
 
 const purge = setInterval(() => {
-  purgeIdempotencyKeys(pool).catch((err: unknown) =>
-    app.log.error({ err }, 'idempotency key purge failed'),
-  );
+  purgeExpired(pool).catch((err: unknown) => app.log.error({ err }, 'expired data purge failed'));
 }, PURGE_INTERVAL_MS);
 purge.unref();
 

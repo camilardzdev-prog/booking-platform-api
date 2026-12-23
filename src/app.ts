@@ -12,6 +12,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { Config } from './config.js';
 import type { Pool } from './lib/db.js';
+import type { Mailer } from './lib/mailer.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { bookingRoutes } from './modules/bookings/routes.js';
 import { catalogRoutes } from './modules/catalog/routes.js';
@@ -24,9 +25,10 @@ import { registerErrorHandler } from './plugins/error-handler.js';
 export interface BuildOptions {
   config: Config;
   pool: Pool;
+  mailer: Mailer;
 }
 
-export async function buildApp({ config, pool }: BuildOptions): Promise<FastifyInstance> {
+export async function buildApp({ config, pool, mailer }: BuildOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: {
       level: config.LOG_LEVEL,
@@ -123,10 +125,16 @@ export async function buildApp({ config, pool }: BuildOptions): Promise<FastifyI
   await app.register(authRoutes, {
     prefix: '/v1/auth',
     pool,
+    mailer,
     rateLimitMax: config.AUTH_RATE_LIMIT_MAX,
   });
   await app.register(organizationRoutes, { prefix: '/v1/organizations', pool });
-  await app.register(invitationRoutes, { prefix: '/v1', pool });
+  await app.register(invitationRoutes, {
+    prefix: '/v1',
+    pool,
+    mailer,
+    rateLimitMax: config.AUTH_RATE_LIMIT_MAX,
+  });
   await app.register(catalogRoutes, { prefix: '/v1/organizations', pool });
   await app.register(bookingRoutes, { prefix: '/v1/organizations', pool });
 

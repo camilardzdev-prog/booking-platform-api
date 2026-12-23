@@ -9,6 +9,7 @@ export type ErrorCode =
   | 'IDEMPOTENCY_KEY_REUSED'
   | 'IDEMPOTENCY_KEY_REQUIRED'
   | 'RATE_LIMITED'
+  | 'MAIL_UNAVAILABLE'
   | 'INTERNAL_ERROR';
 
 export class AppError extends Error {
@@ -41,7 +42,7 @@ export const PgCodes = {
 /** SQLSTATE codes caused by values PostgreSQL cannot represent. */
 export const INVALID_VALUE_CODES = new Set(['22P02', '22007', '22008', '22009', '22021']);
 
-export function pgErrorCode(err: unknown): string | undefined {
+export function errorCode(err: unknown): string | undefined {
   if (typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string') {
     return (err as { code: string }).code;
   }

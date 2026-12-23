@@ -7,6 +7,7 @@ import {
   createTestApp,
   futureWednesday,
   idemKey,
+  mailer,
   seedOrg,
   type TestContext,
 } from '../helpers.js';
@@ -66,8 +67,9 @@ it('requires a token in production even behind a local proxy', async () => {
     DATABASE_URL: 'postgres://localhost/test',
     JWT_SECRET: 'test-only'.padEnd(48, 'x'),
     LOG_LEVEL: 'silent',
+    SMTP_URL: 'smtp://localhost:1025',
   });
-  const app = await buildApp({ config, pool: ctx.pool });
+  const app = await buildApp({ config, pool: ctx.pool, mailer });
   try {
     for (const remoteAddress of ['203.0.113.7', '127.0.0.1']) {
       const response = await app.inject({
@@ -89,9 +91,10 @@ it('serves production metrics only with the configured bearer token', async () =
     DATABASE_URL: 'postgres://localhost/test',
     JWT_SECRET: 'test-only'.padEnd(48, 'x'),
     LOG_LEVEL: 'silent',
+    SMTP_URL: 'smtp://localhost:1025',
     METRICS_TOKEN: 'metrics-test-only',
   });
-  const app = await buildApp({ config, pool: ctx.pool });
+  const app = await buildApp({ config, pool: ctx.pool, mailer });
   try {
     const request = (token: string) =>
       app.inject({ method: 'GET', url: '/metrics', headers: bearer(token) });

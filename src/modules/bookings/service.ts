@@ -6,7 +6,7 @@ import {
   forbidden,
   notFound,
   pgConstraint,
-  pgErrorCode,
+  errorCode,
   unprocessable,
 } from '../../lib/errors.js';
 import { requestHash } from '../../lib/request-hash.js';
@@ -49,7 +49,6 @@ export interface AvailabilityQuery {
   stepMinutes: number;
 }
 
-const IDEMPOTENCY_RETENTION_HOURS = 24;
 const utcIso = (column: string) =>
   `(rtrim(rtrim(to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'), '0'), '.') || 'Z')`;
 const BOOKING_COLUMNS = `id, organization_id AS "organizationId",
@@ -85,14 +84,6 @@ export async function createBooking(
     );
     return { booking, replayed: false };
   });
-}
-
-export async function purgeIdempotencyKeys(pool: Pool): Promise<number> {
-  const result = await pool.query(
-    'DELETE FROM idempotency_keys WHERE created_at < now() - make_interval(hours => $1)',
-    [IDEMPOTENCY_RETENTION_HOURS],
-  );
-  return result.rowCount ?? 0;
 }
 
 export async function listBookings(
@@ -309,7 +300,7 @@ async function insertBooking(
     return rows[0]!;
   } catch (err) {
     if (
-      pgErrorCode(err) === PgCodes.exclusionViolation &&
+      errorCode(err) === PgCodes.exclusionViolation &&
       pgConstraint(err) === 'bookings_no_overlap'
     ) {
       throw conflict(

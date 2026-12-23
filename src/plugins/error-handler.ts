@@ -3,7 +3,7 @@ import {
   hasZodFastifySchemaValidationErrors,
   isResponseSerializationError,
 } from 'fastify-type-provider-zod';
-import { AppError, INVALID_VALUE_CODES, pgErrorCode } from '../lib/errors.js';
+import { AppError, INVALID_VALUE_CODES, errorCode } from '../lib/errors.js';
 
 interface ErrorBody {
   error: { code: string; message: string; details?: unknown; requestId: string };
@@ -43,7 +43,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
     if (err.statusCode === 429) {
       return send(429, 'RATE_LIMITED', 'Too many requests, slow down');
     }
-    if (INVALID_VALUE_CODES.has(pgErrorCode(err) ?? '')) {
+    if (INVALID_VALUE_CODES.has(errorCode(err) ?? '')) {
       return send(400, 'VALIDATION_ERROR', 'The request contains an invalid value');
     }
     if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {

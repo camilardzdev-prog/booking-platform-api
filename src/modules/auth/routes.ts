@@ -1,10 +1,14 @@
 import { Algorithm, hash, verify } from '@node-rs/argon2';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
-import type { Pool } from '../../lib/db.js';
-import { PgCodes, conflict, pgErrorCode, unauthorized } from '../../lib/errors.js';
+import { withTransaction, type Pool } from '../../lib/db.js';
+import { notFound, unauthorized } from '../../lib/errors.js';
+import type { Mailer } from '../../lib/mailer.js';
+import { createToken, hashToken } from '../../lib/tokens.js';
 import { Email, RoleEnum, bearerSecurity, errorResponses, text } from '../../lib/schemas.js';
 
+const REGISTRATION_MINUTES = 30;
+const RESEND_SECONDS = 60;
 const ARGON2_OPTIONS = {
   algorithm: Algorithm.Argon2id,
   memoryCost: 19_456,
@@ -20,9 +24,15 @@ const OrganizationOut = z.object({
 });
 type User = z.infer<typeof UserOut>;
 
-export const authRoutes: FastifyPluginAsyncZod<{ pool: Pool; rateLimitMax: number }> = async (
+interface AuthRouteOptions {
+  pool: Pool;
+  mailer: Mailer;
+  rateLimitMax: number;
+}
+
+export const authRoutes: FastifyPluginAsyncZod<AuthRouteOptions> = async (
   app,
-  { pool, rateLimitMax },
+  { pool, mailer, rateLimitMax },
 ) => {
   const rateLimit = { max: rateLimitMax, timeWindow: '1 minute' };
   // Verified when the email is unknown, so both login failures take the same time.
@@ -34,27 +44,80 @@ export const authRoutes: FastifyPluginAsyncZod<{ pool: Pool; rateLimitMax: numbe
       config: { rateLimit },
       schema: {
         tags: ['auth'],
-        summary: 'Create a user account',
-        body: z.object({ email: Email, password: z.string().min(10).max(128), name: text(1, 100) }),
+        summary: 'Request an account. The answer never reveals whether the email is in use.',
+        body: z.object({ email: Email }),
+        response: { 202: z.object({ message: z.string() }), ...errorResponses },
+      },
+    },
+    async (req, reply) => {
+      const { email } = req.body;
+      const token = createToken();
+      const requested = await pool.query(
+        `INSERT INTO registrations (email, token_hash, expires_at)
+         VALUES ($1, $2, now() + make_interval(mins => $3))
+         ON CONFLICT (email) DO UPDATE
+         SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at, sent_at = now()
+         WHERE registrations.sent_at < now() - make_interval(secs => $4)`,
+        [email, hashToken(token), REGISTRATION_MINUTES, RESEND_SECONDS],
+      );
+      if (requested.rowCount) {
+        const account = await pool.query('SELECT 1 FROM users WHERE lower(email) = $1', [email]);
+        try {
+          await mailer.send(
+            account.rowCount
+              ? {
+                  to: email,
+                  subject: 'You already have an account',
+                  text: 'Someone tried to register with this email address. You can sign in as usual.',
+                }
+              : {
+                  to: email,
+                  subject: 'Confirm your email address',
+                  text: `Use this code within ${REGISTRATION_MINUTES} minutes to create your account.\n\nRegistration code: ${token}`,
+                },
+          );
+        } catch (err) {
+          // Allows an immediate retry.
+          await pool.query('DELETE FROM registrations WHERE token_hash = $1', [hashToken(token)]);
+          throw err;
+        }
+      }
+      return reply.status(202).send({ message: 'Check your email to continue' });
+    },
+  );
+
+  app.post(
+    '/register/complete',
+    {
+      config: { rateLimit },
+      schema: {
+        tags: ['auth'],
+        summary: 'Create the account with the code received by email',
+        body: z.object({
+          token: z.string().min(1).max(100),
+          name: text(1, 100),
+          password: z.string().min(10).max(128),
+        }),
         response: { 201: UserOut, ...errorResponses },
       },
     },
     async (req, reply) => {
-      const { email, password, name } = req.body;
-      const passwordHash = await hash(password, ARGON2_OPTIONS);
-      try {
-        const { rows } = await pool.query<User>(
+      const { token, name, password } = req.body;
+      const user = await withTransaction(pool, async (db) => {
+        const confirmed = await db.query<{ email: string }>(
+          'DELETE FROM registrations WHERE token_hash = $1 AND expires_at > now() RETURNING email',
+          [hashToken(token)],
+        );
+        const email = confirmed.rows[0]?.email;
+        if (!email) throw notFound('Registration');
+        const { rows } = await db.query<User>(
           `INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3)
            RETURNING id, email, name`,
-          [email, name, passwordHash],
+          [email, name, await hash(password, ARGON2_OPTIONS)],
         );
-        return await reply.status(201).send(rows[0]!);
-      } catch (err) {
-        if (pgErrorCode(err) === PgCodes.uniqueViolation) {
-          throw conflict('An account with this email already exists');
-        }
-        throw err;
-      }
+        return rows[0]!;
+      });
+      return reply.status(201).send(user);
     },
   );
 

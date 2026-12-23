@@ -4,6 +4,15 @@ import { inject } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createPool, type Pool } from '../src/lib/db.js';
+import type { Mail, Mailer } from '../src/lib/mailer.js';
+
+export const outbox: Mail[] = [];
+export const mailer: Mailer = { send: async (mail) => void outbox.push(mail) };
+export const mailsTo = (email: string) => outbox.filter((mail) => mail.to === email);
+export const codeFor = (email: string) =>
+  mailsTo(email)
+    .at(-1)
+    ?.text.match(/code: (\S+)/)?.[1] ?? '';
 
 export interface TestContext {
   app: FastifyInstance;
@@ -20,7 +29,7 @@ export async function createTestApp(): Promise<TestContext> {
     AUTH_RATE_LIMIT_MAX: '10000',
   });
   const pool = createPool(config.DATABASE_URL, { max: 20 });
-  const app = await buildApp({ config, pool });
+  const app = await buildApp({ config, pool, mailer });
   await app.ready();
   return { app, pool };
 }
@@ -39,15 +48,21 @@ export async function registerAndLogin(app: FastifyInstance, name = 'Test User')
   const reg = await app.inject({
     method: 'POST',
     url: '/v1/auth/register',
-    payload: { email, password, name },
+    payload: { email },
   });
-  if (reg.statusCode !== 201) throw new Error(`register failed: ${reg.body}`);
+  if (reg.statusCode !== 202) throw new Error(`register failed: ${reg.body}`);
+  const created = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/register/complete',
+    payload: { token: codeFor(email), name, password },
+  });
+  if (created.statusCode !== 201) throw new Error(`register failed: ${created.body}`);
   const login = await app.inject({
     method: 'POST',
     url: '/v1/auth/login',
     payload: { email, password },
   });
-  return { id: reg.json().id as string, email, token: login.json().accessToken as string };
+  return { id: created.json().id as string, email, token: login.json().accessToken as string };
 }
 
 export interface SeededOrg {
@@ -116,12 +131,12 @@ export async function addMember(
   role: 'admin' | 'staff' | 'client',
 ) {
   const user = await registerAndLogin(app, role);
-  const invitation = await invite(app, org, user.email, role);
+  await invite(app, org, user.email, role);
   const res = await app.inject({
     method: 'POST',
     url: '/v1/invitations/accept',
     headers: bearer(user.token),
-    payload: { token: invitation.json().token },
+    payload: { token: codeFor(user.email) },
   });
   if (res.statusCode !== 200) throw new Error(`add member failed: ${res.body}`);
   return user;

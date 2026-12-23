@@ -13,6 +13,10 @@ services:
       interval: 5s
       retries: 10
 
+  mail:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:8025:8025"]
+
   migrate:
     build: .
     command: ["node", "dist/migrate-cli.js"]
@@ -26,10 +30,12 @@ services:
       DATABASE_URL: postgres://postgres:postgres@db:5432/booking
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      SMTP_URL: ${SMTP_URL:-smtp://mail:1025}
       LOG_LEVEL: info
     ports: ["127.0.0.1:3000:3000"]
     depends_on:
       db: { condition: service_healthy }
+      mail: { condition: service_started }
       migrate: { condition: service_completed_successfully }
 
 volumes:

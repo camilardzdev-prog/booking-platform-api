@@ -1,9 +1,10 @@
-import { createHash, randomBytes } from 'node:crypto';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { withTransaction, type Pool } from '../../lib/db.js';
 import { conflict, notFound } from '../../lib/errors.js';
 import { Email, OrgParams, RoleEnum, bearerSecurity, errorResponses } from '../../lib/schemas.js';
+import type { Mailer } from '../../lib/mailer.js';
+import { createToken, hashToken } from '../../lib/tokens.js';
 import { ADMIN_ONLY, lockOrganization, requireRole } from '../../plugins/auth.js';
 
 const INVITATION_DAYS = 7;
@@ -17,28 +18,37 @@ const MembershipOut = z.object({ organizationId: z.uuid(), role: RoleEnum });
 type InvitationRow = Omit<z.infer<typeof InvitationOut>, 'expiresAt'> & { expiresAt: Date };
 
 const INVITATION_COLUMNS = 'id, email, role, expires_at AS "expiresAt"';
-const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const serialize = (row: InvitationRow) => ({ ...row, expiresAt: row.expiresAt.toISOString() });
 
-export const invitationRoutes: FastifyPluginAsyncZod<{ pool: Pool }> = async (app, { pool }) => {
+interface InvitationOptions {
+  pool: Pool;
+  mailer: Mailer;
+  rateLimitMax: number;
+}
+
+export const invitationRoutes: FastifyPluginAsyncZod<InvitationOptions> = async (
+  app,
+  { pool, mailer, rateLimitMax },
+) => {
   app.addHook('onRequest', app.authenticate);
 
   app.post(
     '/organizations/:orgId/invitations',
     {
+      config: { rateLimit: { max: rateLimitMax, timeWindow: '1 minute' } },
       schema: {
         tags: ['invitations'],
-        summary: 'Invite an email address (admin). The token is returned once.',
+        summary: 'Send an invitation by email (admin)',
         security: bearerSecurity,
         params: OrgParams,
         body: z.object({ email: Email, role: RoleEnum }),
-        response: { 201: InvitationOut.extend({ token: z.string() }), ...errorResponses },
+        response: { 201: InvitationOut, ...errorResponses },
       },
     },
     async (req, reply) => {
       const { orgId } = req.params;
       const { email, role } = req.body;
-      const token = randomBytes(32).toString('base64url');
+      const token = createToken();
       const invitation = await withTransaction(pool, async (db) => {
         await lockOrganization(db, orgId);
         await requireRole(db, req.user.sub, orgId, ADMIN_ONLY);
@@ -59,7 +69,12 @@ export const invitationRoutes: FastifyPluginAsyncZod<{ pool: Pool }> = async (ap
         );
         return rows[0]!;
       });
-      return reply.status(201).send({ ...serialize(invitation), token });
+      await mailer.send({
+        to: email,
+        subject: 'You have been invited to an organization',
+        text: `Sign in with this email address and accept the invitation within ${INVITATION_DAYS} days.\n\nInvitation code: ${token}`,
+      });
+      return reply.status(201).send(serialize(invitation));
     },
   );
 

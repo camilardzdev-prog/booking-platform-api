@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, inject, it, vi } from 'vitest';
 import { createPool, withTransaction, type Pool } from '../../src/lib/db.js';
-import { purgeIdempotencyKeys } from '../../src/modules/bookings/service.js';
+import { purgeExpired } from '../../src/lib/cleanup.js';
 import { closeTestApp, createTestApp, registerAndLogin, type TestContext } from '../helpers.js';
 
 let ctx: TestContext;
@@ -46,7 +46,7 @@ it('purges only idempotency keys older than the retention period', async () => {
      VALUES ($1, 'old', 'x', now() - interval '25 hours'), ($1, 'recent', 'x', now())`,
     [user.id],
   );
-  expect(await purgeIdempotencyKeys(ctx.pool)).toBe(1);
+  await purgeExpired(ctx.pool);
   const { rows } = await ctx.pool.query('SELECT key FROM idempotency_keys WHERE user_id = $1', [
     user.id,
   ]);

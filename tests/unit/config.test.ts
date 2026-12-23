@@ -35,3 +35,12 @@ it('requires a unit in the token lifetime', () => {
     expect(() => loadConfig({ ...base, JWT_EXPIRES_IN: value })).toThrow(/JWT_EXPIRES_IN/);
   }
 });
+
+it('requires an SMTP server in production', () => {
+  const production = { ...base, NODE_ENV: 'production' };
+  expect(() => loadConfig(production)).toThrow(/SMTP_URL/);
+  expect(() => loadConfig({ ...production, SMTP_URL: 'https://mail.test' })).toThrow(/SMTP_URL/);
+  expect(loadConfig({ ...production, SMTP_URL: 'smtp://localhost:1025' }).NODE_ENV).toBe(
+    'production',
+  );
+});
