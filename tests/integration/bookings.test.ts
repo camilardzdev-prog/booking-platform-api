@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   addMember,
   bearer,
@@ -72,6 +72,33 @@ describe('creating bookings', () => {
       [org.professionalId, startsAt],
     );
     expect(rows[0].n).toBe(1);
+  });
+
+  it('makes bookings of the same professional take turns, so they cannot deadlock', async () => {
+    const startsAt = `${futureWednesday(3)}T11:00:00-03:00`;
+    const holder = await ctx.pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM professionals WHERE id = $1 FOR NO KEY UPDATE', [
+        org.professionalId,
+      ]);
+      const responses = Promise.all([
+        book(org.admin.token, startsAt),
+        book(org.admin.token, startsAt),
+      ]);
+      await vi.waitFor(async () => {
+        const { rows } = await ctx.pool.query(
+          `SELECT 1 FROM pg_stat_activity
+           WHERE wait_event_type = 'Lock' AND query LIKE '%FROM professionals%'`,
+        );
+        expect(rows).toHaveLength(2);
+      });
+      await holder.query('COMMIT');
+      expect((await responses).map((res) => res.statusCode).sort()).toEqual([201, 409]);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
   });
 
   it('enforces working hours in the organization timezone, including exact boundaries', async () => {

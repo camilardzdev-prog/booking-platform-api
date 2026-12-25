@@ -156,6 +156,10 @@ Run `npm test -- tests/integration/timezone.test.ts` with TEST_DATABASE_URL unse
 take the slot. PostgreSQL now makes the decision: an exclusion constraint accepts one booking and the API answers 409 to
 the other. See the [decision record](docs/adr/0002-database-enforced-concurrency.md).
 
+**Some simultaneous bookings answered 500.** Requests for the same slot could block each other while PostgreSQL checked
+the constraint. The slot was never booked twice, but the other clients received the wrong error. Bookings for the same
+professional now take turns before reaching the constraint.
+
 **Clock changes produced confusing schedules.** When daylight saving starts or ends, a local hour disappears or happens
 twice. Availability advances in real elapsed time and every slot has its own UTC start, so none is lost or duplicated.
 

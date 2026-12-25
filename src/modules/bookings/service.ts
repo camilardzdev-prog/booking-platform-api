@@ -253,6 +253,23 @@ async function requireProfessional(
   if (!professional.rowCount) throw notFound('Professional');
 }
 
+/**
+ * Bookings of one professional take turns: simultaneous inserts for the same slot can deadlock
+ * while PostgreSQL checks the exclusion constraint.
+ */
+async function lockProfessional(
+  db: PoolClient,
+  orgId: string,
+  professionalId: string,
+): Promise<void> {
+  const professional = await db.query(
+    `SELECT 1 FROM professionals WHERE id = $1 AND organization_id = $2 AND active
+     FOR NO KEY UPDATE`,
+    [professionalId, orgId],
+  );
+  if (!professional.rowCount) throw notFound('Professional');
+}
+
 async function insertBooking(
   db: PoolClient,
   orgId: string,
@@ -261,7 +278,7 @@ async function insertBooking(
 ): Promise<Booking> {
   const { professionalId, serviceId, startsAt, notes } = input;
   const duration = await findServiceDuration(db, orgId, serviceId);
-  await requireProfessional(db, orgId, professionalId);
+  await lockProfessional(db, orgId, professionalId);
   const schedule = await db.query<{ inPast: boolean; withinHours: boolean }>(
     `WITH slot AS (
        SELECT $1::timestamptz AS starts_at,
